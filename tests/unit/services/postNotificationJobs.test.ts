@@ -24,7 +24,7 @@ const published = {
   id: 11, userId: 9, postType: "ENTERTAINMENT", originalPostId: null, visibility: "PUBLIC",
   moderationStatus: "ACTIVE", safetyDecision: "SAFE", deletedAt: null
 } as const;
-const job = { postId: 11, cursor: 0, expired: 0 };
+const job = { postId: 11, recipientCursor: 0, expired: 0 };
 
 beforeEach(() => {
   vi.resetAllMocks();

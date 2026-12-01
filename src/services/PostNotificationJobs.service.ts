@@ -13,7 +13,7 @@ const DELIVERY_BATCH_SIZE = 10;
 const MAX_JOBS_PER_TICK = 5;
 const WAIT_FOR_PUBLICATION_SECONDS = 60;
 
-type Job = { postId: number; cursor: number; expired: number };
+type Job = { postId: number; recipientCursor: number; expired: number };
 
 export function postNotificationsEnabled(): boolean {
   return process.env.POST_NOTIFICATION?.trim().toLowerCase() === "true";
@@ -57,7 +57,7 @@ async function deliverPage(job: Job, token: string) {
     return;
   }
   if (post.safetyDecision !== "SAFE") {
-    await releaseJob(job, token, job.cursor, WAIT_FOR_PUBLICATION_SECONDS);
+    await releaseJob(job, token, job.recipientCursor, WAIT_FOR_PUBLICATION_SECONDS);
     return;
   }
 
@@ -72,12 +72,12 @@ async function deliverPage(job: Job, token: string) {
     where: {
       status: "APPROVED",
       community: author.community ?? null,
-      id: { [Op.gt]: job.cursor, [Op.ne]: author.id }
+      id: { [Op.gt]: job.recipientCursor, [Op.ne]: author.id }
     },
     order: [["id", "ASC"]],
     limit: AUDIENCE_PAGE_SIZE
   });
-  let cursor = job.cursor;
+  let cursor = job.recipientCursor;
   for (let index = 0; index < recipients.length; index += DELIVERY_BATCH_SIZE) {
     const chunk = recipients.slice(index, index + DELIVERY_BATCH_SIZE);
     const results = await Promise.allSettled(chunk.filter((recipient) => !blocked.has(recipient.id)).map((recipient) =>
@@ -108,7 +108,7 @@ async function deliverPage(job: Job, token: string) {
 export async function runPostNotificationJobs(): Promise<void> {
   if (!postNotificationsEnabled()) return;
   const due = await sequelize.query<Job>(
-    `SELECT post_id AS postId, recipient_cursor AS cursor, expires_at <= UTC_TIMESTAMP(3) AS expired
+    `SELECT post_id AS postId, recipient_cursor AS recipientCursor, expires_at <= UTC_TIMESTAMP(3) AS expired
      FROM post_notification_jobs WHERE available_at <= UTC_TIMESTAMP(3)
      ORDER BY available_at, post_id LIMIT ${MAX_JOBS_PER_TICK}`,
     { type: QueryTypes.SELECT }
@@ -119,14 +119,14 @@ export async function runPostNotificationJobs(): Promise<void> {
       `UPDATE post_notification_jobs
        SET lease_token = :token, available_at = UTC_TIMESTAMP(3) + INTERVAL 5 MINUTE
        WHERE post_id = :postId AND recipient_cursor = :cursor AND available_at <= UTC_TIMESTAMP(3)`,
-      { replacements: { token, postId: job.postId, cursor: job.cursor }, type: QueryTypes.UPDATE }
+      { replacements: { token, postId: job.postId, cursor: job.recipientCursor }, type: QueryTypes.UPDATE }
     );
     if (!affected) continue;
     try {
       await deliverPage(job, token);
     } catch (error) {
       console.warn("[post-notifications] delivery failed", { postId: job.postId, error });
-      await releaseJob(job, token, job.cursor, WAIT_FOR_PUBLICATION_SECONDS);
+      await releaseJob(job, token, job.recipientCursor, WAIT_FOR_PUBLICATION_SECONDS);
     }
   }
 }
