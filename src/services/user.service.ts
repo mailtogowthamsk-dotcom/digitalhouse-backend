@@ -26,6 +26,7 @@ export type RegisterInput = {
   address: string;
   workStudyDetails?: string | null;
   location?: string | null;
+  taluk: string;
   kulam?: string | null;
   profilePhoto?: string | null;
   govtIdType?: string | null;
@@ -155,34 +156,35 @@ export async function register(
       profileComplete: true
     } as const;
 
-    let user: User;
-    if (resumeUserId !== undefined && existingEmail) {
-      const [updated] = await User.update({
-        ...registrationFields,
-        linkedProviders: mergeLinkedProvider(ensureLinkedProviders(existingEmail), AUTH_PROVIDERS.EXISTING_LOGIN)
-      }, {
-        where: {
-          id: resumeUserId,
-          email,
-          signupProvider: AUTH_PROVIDERS.GOOGLE,
-          profileComplete: false,
-          status: { [Op.in]: ["PENDING", "PENDING_REVIEW"] }
-        }
-      });
-      if (!updated) {
-        throw Object.assign(new Error("This registration cannot be resumed. Please sign in again."), {
-          status: 409
+    const user = await sequelize.transaction(async (transaction) => {
+      let account: User;
+      if (resumeUserId !== undefined && existingEmail) {
+        const [updated] = await User.update({
+          ...registrationFields,
+          linkedProviders: mergeLinkedProvider(ensureLinkedProviders(existingEmail), AUTH_PROVIDERS.EXISTING_LOGIN)
+        }, {
+          where: {
+            id: resumeUserId,
+            email,
+            signupProvider: AUTH_PROVIDERS.GOOGLE,
+            profileComplete: false,
+            status: { [Op.in]: ["PENDING", "PENDING_REVIEW"] }
+          },
+          transaction
         });
-      }
-      user = await existingEmail.reload();
-    } else {
-      user = await sequelize.transaction(async (transaction) => {
+        if (!updated) {
+          throw Object.assign(new Error("This registration cannot be resumed. Please sign in again."), {
+            status: 409
+          });
+        }
+        account = await existingEmail.reload({ transaction });
+      } else {
         const needsProof = googleIdentity ? !googleIdentity.authoritativeEmail : Boolean(data.emailVerificationProof);
         if (needsProof) {
           await consumeRegistrationProof(email, data.emailVerificationProof, transaction);
         }
         const provider = googleIdentity ? AUTH_PROVIDERS.GOOGLE : AUTH_PROVIDERS.EXISTING_LOGIN;
-        return User.create({
+        account = await User.create({
           ...registrationFields,
           status: "PENDING",
           emailVerified: Boolean(googleIdentity?.authoritativeEmail || needsProof),
@@ -190,20 +192,20 @@ export async function register(
           linkedProviders: [provider],
           ...(googleIdentity ? { googleId: googleIdentity.sub, providerUserId: googleIdentity.sub } : {})
         } as any, { transaction });
-      });
-    }
+      }
 
-    // Seed community + personal so Edit Profile / signup extras are available immediately.
-    const profile = await ensureUserProfile(user.id);
-    const occupation = data.occupation?.trim() || null;
-    const workStudyDetails = data.workStudyDetails?.trim() || null;
-    const personal: Record<string, string> = { fatherName, address };
-    if (occupation) personal.occupation = occupation;
-    if (workStudyDetails) personal.workStudyDetails = workStudyDetails;
-    await profile.update({
-      community: { kulam },
-      ...(Object.keys(personal).length ? { personal } : {})
-    } as any);
+      const profile = await ensureUserProfile(account.id, transaction);
+      const occupation = data.occupation?.trim() || null;
+      const workStudyDetails = data.workStudyDetails?.trim() || null;
+      const personal: Record<string, string> = { fatherName, address };
+      if (occupation) personal.occupation = occupation;
+      if (workStudyDetails) personal.workStudyDetails = workStudyDetails;
+      await profile.update({
+        community: { ...profile.community, kulam, nativeTaluk: data.taluk },
+        personal
+      }, { transaction });
+      return account;
+    });
 
     if (referralCode) {
       const { referralService } = await import("./Referral.service");

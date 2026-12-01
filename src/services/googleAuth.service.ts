@@ -1,4 +1,5 @@
 import { OAuth2Client } from "google-auth-library";
+import { sequelize } from "../config/db";
 import { User } from "../models";
 import { signAccessToken } from "../utils/jwt.util";
 import {
@@ -8,7 +9,7 @@ import {
   type AuthProviderCode
 } from "../constants/auth.constants";
 import { trackAuthEvent } from "./authAnalytics.service";
-import { ensureLinkedProviders } from "../utils/authProvider.util";
+import { mergeLinkedProvider, ensureLinkedProviders } from "../utils/authProvider.util";
 import { toAuthUser } from "./user.service";
 import { registrationStatusService } from "./RegistrationStatus.service";
 import { toStorageKeyIfR2 } from "../utils/r2Client";
@@ -105,10 +106,15 @@ export async function authenticateWithGoogle(
 
   const user = await User.findOne({ where: { googleId: google.sub } });
   if (!user) {
-    if (await User.findOne({ where: { email: google.email } })) {
-      throw Object.assign(new Error("This email already has an account. Sign in with email OTP."), {
+    const existing = await User.findOne({ where: { email: google.email } });
+    if (existing) {
+      const canLink = !existing.googleId && existing.status === "APPROVED" && google.email_verified;
+      throw Object.assign(new Error(canLink
+        ? "Verify this account with an email code to connect Google."
+        : "This email already has an account. Sign in with email OTP."), {
         status: 409,
-        code: "GOOGLE_ACCOUNT_CONFLICT"
+        code: "GOOGLE_ACCOUNT_CONFLICT",
+        email: canLink ? google.email : undefined
       });
     }
     return { registrationRequired: true, email: google.email };
@@ -135,11 +141,31 @@ export async function authenticateWithGoogle(
   };
 }
 
+/** Called only after successful email OTP verification for this account. */
+export async function linkGoogleAfterOtp(user: User, idToken: string): Promise<boolean> {
+  if (user.status !== "APPROVED") return false;
+  const google = await verifyGoogleIdToken(idToken);
+  if (google.email !== user.email.trim().toLowerCase()) return false;
+
+  return sequelize.transaction(async (transaction) => {
+    const current = await User.findByPk(user.id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!current || current.status !== "APPROVED" || current.email.trim().toLowerCase() !== google.email) return false;
+    if (current.googleId) return current.googleId === google.sub;
+    if (await User.findOne({ where: { googleId: google.sub }, attributes: ["id"], transaction })) return false;
+    await current.update({
+      googleId: google.sub,
+      linkedProviders: mergeLinkedProvider(ensureLinkedProviders(current), AUTH_PROVIDERS.GOOGLE)
+    }, { transaction });
+    return true;
+  });
+}
+
 export type CompleteGoogleProfileInput = {
   username: string;
   gender: string;
   dob: string;
   district: string;
+  taluk: string;
   kulam: string;
   mobile: string;
   location?: string | null;
@@ -207,60 +233,62 @@ export async function completeGoogleProfile(
     await referralService.assertUsableReferralCode(referralCode, userId);
   }
 
-  const [updated] = await User.update({
-    username,
-    usernameChangedAt: new Date(),
-    gender,
-    dob: new Date(input.dob),
-    district,
-    kulam,
-    community: DEFAULT_APP_COMMUNITY,
-    location: input.location?.trim() || district,
-    mobile,
-    occupation: input.occupation?.trim() || null,
-    profilePhoto: toStorageKeyIfR2(input.profilePhoto ?? null) || user.profilePhoto,
-    profileComplete: true
-  }, { where: { id: userId, profileComplete: false } });
-  if (!updated) {
-    throw Object.assign(new Error("Profile already completed"), { status: 409 });
-  }
-
-  const { ensureUserProfile } = await import("./ensureUserProfile");
-  const profile = await ensureUserProfile(userId);
-  const rawCommunity = profile.community as unknown;
-  let current: Record<string, unknown> = {};
-  if (typeof rawCommunity === "string") {
-    try {
-      current = JSON.parse(rawCommunity) as Record<string, unknown>;
-    } catch {
-      current = {};
+  await sequelize.transaction(async (transaction) => {
+    const [updated] = await User.update({
+      username,
+      usernameChangedAt: new Date(),
+      gender,
+      dob: new Date(input.dob),
+      district,
+      kulam,
+      community: DEFAULT_APP_COMMUNITY,
+      location: input.location?.trim() || district,
+      mobile,
+      occupation: input.occupation?.trim() || null,
+      profilePhoto: toStorageKeyIfR2(input.profilePhoto ?? null) || user.profilePhoto,
+      profileComplete: true
+    }, { where: { id: userId, profileComplete: false }, transaction });
+    if (!updated) {
+      throw Object.assign(new Error("Profile already completed"), { status: 409 });
     }
-  } else if (rawCommunity && typeof rawCommunity === "object" && !Array.isArray(rawCommunity)) {
-    current = { ...(rawCommunity as Record<string, unknown>) };
-  }
 
-  const rawPersonal = profile.personal as unknown;
-  let personalCurrent: Record<string, unknown> = {};
-  if (typeof rawPersonal === "string") {
-    try {
-      personalCurrent = JSON.parse(rawPersonal) as Record<string, unknown>;
-    } catch {
-      personalCurrent = {};
+    const { ensureUserProfile } = await import("./ensureUserProfile");
+    const profile = await ensureUserProfile(userId, transaction);
+    const rawCommunity = profile.community as unknown;
+    let current: Record<string, unknown> = {};
+    if (typeof rawCommunity === "string") {
+      try {
+        current = JSON.parse(rawCommunity) as Record<string, unknown>;
+      } catch {
+        current = {};
+      }
+    } else if (rawCommunity && typeof rawCommunity === "object" && !Array.isArray(rawCommunity)) {
+      current = { ...(rawCommunity as Record<string, unknown>) };
     }
-  } else if (rawPersonal && typeof rawPersonal === "object" && !Array.isArray(rawPersonal)) {
-    personalCurrent = { ...(rawPersonal as Record<string, unknown>) };
-  }
-  const occupation = input.occupation?.trim() || null;
-  const workStudyDetails = input.workStudyDetails?.trim() || null;
-  personalCurrent.fatherName = fatherName;
-  personalCurrent.address = address;
-  if (occupation) personalCurrent.occupation = occupation;
-  if (workStudyDetails) personalCurrent.workStudyDetails = workStudyDetails;
 
-  await profile.update({
-    community: { ...current, kulam },
-    personal: Object.keys(personalCurrent).length ? personalCurrent : profile.personal
-  } as any);
+    const rawPersonal = profile.personal as unknown;
+    let personalCurrent: Record<string, unknown> = {};
+    if (typeof rawPersonal === "string") {
+      try {
+        personalCurrent = JSON.parse(rawPersonal) as Record<string, unknown>;
+      } catch {
+        personalCurrent = {};
+      }
+    } else if (rawPersonal && typeof rawPersonal === "object" && !Array.isArray(rawPersonal)) {
+      personalCurrent = { ...(rawPersonal as Record<string, unknown>) };
+    }
+    const occupation = input.occupation?.trim() || null;
+    const workStudyDetails = input.workStudyDetails?.trim() || null;
+    personalCurrent.fatherName = fatherName;
+    personalCurrent.address = address;
+    if (occupation) personalCurrent.occupation = occupation;
+    if (workStudyDetails) personalCurrent.workStudyDetails = workStudyDetails;
+
+    await profile.update({
+      community: { ...current, kulam, nativeTaluk: input.taluk },
+      personal: Object.keys(personalCurrent).length ? personalCurrent : profile.personal
+    } as any, { transaction });
+  });
 
   if (referralCode) {
     const { referralService } = await import("./Referral.service");

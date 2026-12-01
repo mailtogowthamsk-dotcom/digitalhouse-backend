@@ -1,0 +1,1 @@
+{"description":"Durable Feed post notification jobs and per-recipient deduplication","idempotent":true,"rollback":false}

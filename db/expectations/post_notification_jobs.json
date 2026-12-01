@@ -1,0 +1,1 @@
+{"tables":[{"name":"post_notification_jobs","columns":["post_id","recipient_cursor","available_at","expires_at","lease_token"],"indexes":["idx_post_notification_jobs_available"]},{"name":"notifications","columns":["dedupe_key"],"indexes":["uq_notifications_user_dedupe"]}]}

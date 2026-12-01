@@ -12,6 +12,7 @@ export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 export const NOTIFICATION_TYPES = {
   // Social
   POST_LIKE: "POST_LIKE",
+  POST_PUBLISHED: "POST_PUBLISHED",
   POST_COMMENT: "POST_COMMENT",
   COMMENT_REPLY: "COMMENT_REPLY",
   POST_MENTION: "POST_MENTION",
@@ -126,6 +127,7 @@ export type NotificationActionType = (typeof NOTIFICATION_ACTIONS)[keyof typeof 
 
 export const CATEGORY_BY_TYPE: Record<NotificationType, NotificationCategory> = {
   POST_LIKE: "SOCIAL",
+  POST_PUBLISHED: "COMMUNITY",
   POST_COMMENT: "SOCIAL",
   COMMENT_REPLY: "SOCIAL",
   POST_MENTION: "SOCIAL",

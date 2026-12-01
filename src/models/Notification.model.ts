@@ -17,6 +17,7 @@ export class Notification extends Model<
   declare actionTargetId: string | null;
   declare actorUserId: number | null;
   declare groupKey: string | null;
+  declare dedupeKey: import("sequelize").CreationOptional<string | null>;
   declare groupCount: number;
   declare priority: number;
   declare metadata: Record<string, unknown> | null;
@@ -43,6 +44,7 @@ Notification.init(
     },
     actorUserId: { type: DataTypes.INTEGER.UNSIGNED, allowNull: true, field: "actor_user_id" },
     groupKey: { type: DataTypes.STRING(128), allowNull: true, field: "group_key" },
+    dedupeKey: { type: DataTypes.STRING(128), allowNull: true, field: "dedupe_key" },
     groupCount: {
       type: DataTypes.INTEGER.UNSIGNED,
       allowNull: false,

@@ -64,6 +64,7 @@ export type DispatchInput = {
   actionTargetId?: string | number | null;
   actorUserId?: number | null;
   groupKey?: string | null;
+  dedupeKey?: string;
   metadata?: Record<string, unknown> | null;
   /** Override category (e.g. admin broadcast uses selected category) */
   category?: NotificationCategory;
@@ -369,7 +370,7 @@ export async function dispatchNotification(input: DispatchInput): Promise<Notifi
   }
 
   if (!row) {
-    row = await Notification.create({
+    const values = {
       userId: input.userId,
       type: input.type,
       category,
@@ -386,7 +387,17 @@ export async function dispatchNotification(input: DispatchInput): Promise<Notifi
       metadata: input.metadata ?? null,
       readAt: null,
       deletedAt: null
-    } as any);
+    };
+    if (input.dedupeKey) {
+      const [notification, created] = await Notification.findOrCreate({
+        where: { userId: input.userId, dedupeKey: input.dedupeKey },
+        defaults: values as any
+      });
+      if (!created) return null;
+      row = notification;
+    } else {
+      row = await Notification.create(values as any);
+    }
   }
 
   // Self-heal races / legacy null group_key rows: one unread Activity card per peer.

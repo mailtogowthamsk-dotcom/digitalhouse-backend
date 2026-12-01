@@ -225,7 +225,7 @@ export async function loginRequest(req: Request, res: Response) {
  * OTP VERIFY: Validate identity, issue JWT. Client routes by registration status.
  */
 export async function verifyOtp(req: Request, res: Response) {
-  const { email, otp } = verifyOtpSchema.parse(req.body);
+  const { email, otp, googleIdToken } = verifyOtpSchema.parse(req.body);
   const user = await userService.findByEmail(email);
   if (!user) {
     const { logSecurityEvent } = await import("../utils/securityLog");
@@ -244,6 +244,10 @@ export async function verifyOtp(req: Request, res: Response) {
     lastLoginProvider: AUTH_PROVIDERS.EXISTING_LOGIN,
     linkedProviders: linked
   } as any);
+  if (googleIdToken) {
+    const linkedGoogle = await GoogleAuth.linkGoogleAfterOtp(result.user, googleIdToken).catch(() => false);
+    if (linkedGoogle) await result.user.reload();
+  }
   void trackAuthEvent(AUTH_ANALYTICS_EVENTS.EXISTING_LOGIN, {
     userId: result.user.id,
     provider: AUTH_PROVIDERS.EXISTING_LOGIN
@@ -309,6 +313,9 @@ export async function googleAuth(req: Request, res: Response) {
     const status = e?.status ?? 401;
     const message = e?.message ?? "Google sign-in failed";
     console.warn(`[auth/google] fail status=${status} code=${e?.code ?? "?"} message=${message}`);
+    if (e?.code === "GOOGLE_ACCOUNT_CONFLICT" && e.email) {
+      return res.status(409).json({ ok: false, code: "GOOGLE_LINK_OTP_REQUIRED", message, email: e.email });
+    }
     return error(res, message, status);
   }
 }

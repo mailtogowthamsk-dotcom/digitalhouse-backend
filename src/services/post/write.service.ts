@@ -45,6 +45,7 @@ import {
 import { initialSafetyForCreate } from "../contentSafety/initialSafety";
 import { CONTENT_SAFETY_POLICY_VERSION } from "../../constants/contentSafety.constants";
 import { autoLiveMarketplaceIfEligible } from "../marketplace/liveListingGuard";
+import { enqueuePostNotification, isCommunityFeedPost, postNotificationsEnabled } from "../PostNotificationJobs.service";
 
 async function finishCreatedPost(post: Post, userId: number, additional: string[][] = [], retry = false) {
   await attachPostMediaFiles(userId, [post.mediaUrl, post.thumbnailUrl, attachmentKeys(post.mediaAttachments), ...additional]);
@@ -205,11 +206,13 @@ export async function createPost(userId: number, payload: CreatePostPayload): Pr
           hasMedia
         });
 
+  const visibility = parsePostVisibility(payload.visibility ?? DEFAULT_POST_VISIBILITY);
+  const notifyOnPublish = postNotificationsEnabled() && isCommunityFeedPost({ postType: payload.post_type, visibility });
   const persist = async (transaction?: Transaction) => {
     const created = await Post.create({
       userId,
       postType: payload.post_type,
-      visibility: parsePostVisibility(payload.visibility ?? DEFAULT_POST_VISIBILITY),
+      visibility,
       title: payload.title.trim(),
       description: payload.description?.trim() ?? null,
       mediaAttachments: attachments,
@@ -241,12 +244,15 @@ export async function createPost(userId: number, payload: CreatePostPayload): Pr
       postId: created.id, title: created.title, description: created.description,
       explicitHashtags: payload.hashtags ?? [], transaction
     });
+    if (notifyOnPublish && transaction) await enqueuePostNotification(created, transaction);
     return created;
   };
 
   let post: Post;
   try {
-    post = requestId ? await sequelize.transaction((transaction) => persist(transaction)) : await persist();
+    post = requestId || notifyOnPublish
+      ? await sequelize.transaction((transaction) => persist(transaction))
+      : await persist();
   } catch (error) {
     if (!(error instanceof UniqueConstraintError) || !requestId) throw error;
     const existing = await Post.findOne({ where: { userId, createRequestId: requestId } });

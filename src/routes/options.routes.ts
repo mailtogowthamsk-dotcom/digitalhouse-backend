@@ -5,6 +5,7 @@ import * as OptionsController from "../controllers/Options.controller";
 export const optionsRouter = Router();
 
 optionsRouter.get("/locations", asyncHandler(OptionsController.getLocations));
+optionsRouter.get("/registration-districts", OptionsController.getRegistrationDistricts);
 optionsRouter.get("/kulams", asyncHandler(OptionsController.getKulams));
 optionsRouter.get("/types", asyncHandler(OptionsController.getTypes));
 optionsRouter.get("/bundle", asyncHandler(OptionsController.getBundle));

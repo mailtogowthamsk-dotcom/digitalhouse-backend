@@ -1,0 +1,46 @@
+/** District and taluk names from Tamil_Nadu_District_Taluks.csv. */
+export const registrationDistricts: Readonly<Record<string, readonly string[]>> = {
+  "Ariyalur": ["Andimadam", "Ariyalur", "Sendurai", "Udaiyarpalayam"],
+  "Chengalpattu": ["Chengalpattu", "Cheyyur", "Maduranthakam", "Pallavaram", "Tambaram", "Thirukalukundram", "Tiruporur", "Vandalur"],
+  "Chennai": ["Alandur", "Ambattur", "Aminjikarai", "Ayanavaram", "Egmore", "Guindy", "Kolathur", "Madhavaram", "Madhuravoyal", "Mambalam", "Mylapore", "Perambur", "Purasavakkam", "Sholinganallur", "Thiruvottriyur", "Tondiarpet", "Velacherry"],
+  "Coimbatore": ["Aanaimalai", "Annur", "Coimbatore(North)", "Coimbatore(South)", "Kinathukadavu", "Madukarai", "Mettupalayam", "Perur", "Pollachi", "Sulur", "Valparai"],
+  "Cuddalore": ["Bhuvanagiri", "Chidambaram", "Cuddalore", "Kattumannarkoil", "Kurinjipadi", "Panruti", "Srimushnam", "Thittakudi", "Veppur", "Virudhachalam"],
+  "Dharmapuri": ["Dharmapuri", "Harur", "Karimangalam", "Nallampalli", "Palacode", "Pappireddipatti", "Pennagaram"],
+  "Dindigul": ["Atthur", "Dindigul (East)", "Dindigul (West)", "Guziliyamparai", "Kodaikanal", "Natham", "Nilakottai", "Oddanchatram", "Palani", "Vedasandur"],
+  "Erode": ["Anthiyur", "Bhavani", "Erode", "Gobichettipalayam", "Kodumudi", "Modakurichi", "Nambiyur", "Perundurai", "Sathiyamangalam", "Thalavadi"],
+  "Kallakurichi": ["Chinnaselam", "Kallakurichi", "Kalvarayan Hills", "Sankarapuram", "Tirukoilur", "Ulundurpet", "Vanapuram"],
+  "Kancheepuram": ["Kancheepuram", "Kundrathur", "Sriperumbudur", "Uthiramerur", "Walajabad"],
+  "Kanniyakumari": ["Agasteeswaram", "Kalkulam", "Killiyur", "Thiruvatar", "Thovalai", "Vilavankodu"],
+  "Karur": ["Aravakurichi", "Kadavur", "Karur", "Krishnarayapuram", "Kulithalai", "Manmangalam", "Pugalur"],
+  "Krishnagiri": ["Anjetty", "Bargur", "Hosur", "Krishnagiri", "Pochampalli", "Sulagiri", "Thenkanikottai", "Uthangarai"],
+  "Madurai": ["Kallikudi", "Madurai (East)", "Madurai (North)", "Madurai (South)", "Madurai (West)", "Melur", "Peraiyur", "Thirumangalam", "Thiruparankundram", "Usilampatti", "Vadipatti"],
+  "Mayiladuthurai": ["Kuthalam", "Mayiladuthurai", "Sirkali", "Tharangambadi"],
+  "Nagapattinam": ["Kilvelur", "Nagapattinam", "Thirukkuvalai", "Vedaranyam"],
+  "Namakkal": ["Kholli Hills", "Kumarapalayam", "Mohanoor", "Namakkal", "Paramathi Velur", "Rasipuram", "Senthamangalam", "Tiruchengode"],
+  "Perambalur": ["Alathur", "Kunnam", "Perambalur", "Veppanthattai"],
+  "Pudukottai": ["Alangudi", "Aranthangi", "Avudiyarkoil", "Gandarvakottai", "Iluppur", "Karambakudi", "Kulathur", "Manamelkudi", "Ponnamaravathi", "Pudukottai", "Thirumayam", "Viralimalai"],
+  "Ramanathapuram": ["Kadaladi", "Kamuthi", "Kezhakarai", "Mudukulathur", "Paramakudi", "Rajasingamangalam", "Ramanathapuram", "Rameswaram", "Tiruvadanai"],
+  "Ranipet": ["Arakkonam", "Arcot", "Kalavai", "Nemili", "Sholingur", "Walajah"],
+  "Salem": ["Attur", "Edapadi", "Gangavalli", "Kadaiyampatti", "Mettur", "Omalur", "Pethanayakanpalayam", "Salem", "Salem South", "Salem West", "Sankari", "Thalaivasal", "Vazhapadi", "Yercaud"],
+  "Sivagangai": ["Devakottai", "Ilayankudi", "Kalaiyarkovil", "Karaikudi", "Manamadurai", "Singampunari", "Sivagangai", "Thirupuvanam", "Tirupathur"],
+  "Tenkasi": ["Alangulam", "Kadayanallur", "Sankarankovil", "Shenkottai", "Sivagiri", "Tenkasi", "Thiruvengadam", "Veerakeralampudur"],
+  "Thanjavur": ["Boothalur", "Kumbakonam", "Orathanadu", "Papanasam", "Pattukottai", "Peravurani", "Thanjavur", "Thiruvaiyaru", "Thiruvidaimaruthur", "Tiruvonam"],
+  "The Nilgiris (Udagamandalam)": ["Coonoor", "Gudalur", "Kothagiri", "Kundah", "Pandalur", "Udagamandalam"],
+  "Theni": ["Aandipatti", "Bodinayakanur", "Periyakulam", "Theni", "Uthamapalayam"],
+  "Thiruvallur": ["Avadi", "Gummidipoondi", "Pallipattu", "Ponneri", "Poonamallee", "R.K. Pet", "Thiruvallur", "Tiruthani", "Uthukottai"],
+  "Thiruvannamalai": ["Arni", "Chengam", "Chetpet", "Cheyyar", "Jamunamarathur", "Kalasapakkam", "Kilpennathur", "Polur", "Thandramet", "Thiruvannamalai", "Vandavasi", "Vembakkam"],
+  "Thiruvarur": ["Kodavasal", "Koothanallur", "Mannargudi", "Muthupet", "Nannilam", "Needamangalam", "Thiruthuraipoondi", "Thiruvarur", "Valangaiman"],
+  "Thoothukudi": ["Eral", "Ettayapuram", "Kayathar", "Kovilpatti", "Ottapidaram", "Sattankulam", "Srivaikundam", "Thoothukudi", "Tiruchendur", "Vilathikulam"],
+  "Tiruchirappalli": ["Lalgudi", "Manachanallur", "Manapparai", "Marungapuri", "Musiri", "Srirangam", "Thottiam", "Thuraiyur", "Tiruchirapalli (West)", "Tiruchirappalli (East)", "Tiruverumbur"],
+  "Tirunelveli": ["Ambasamudram", "Cheranmahadevi", "Manur", "Nanguneri", "Palayamkottai", "Radhapuram", "Thisayanvilai", "Tirunelveli"],
+  "Tirupathur": ["Ambur", "Natrampalli", "Tirupathur", "Vaniyambadi"],
+  "Tiruppur": ["Avinashi", "Dharapuram", "Kangeyam", "Madathukkulam", "Oothukuli", "Palladam", "Tiruppur (North)", "Tiruppur (South)", "Udumalaipettai"],
+  "Vellore": ["Aanikattu", "Gudiyatham", "K V Kuppam", "Katpadi", "Pernambut", "Vellore"],
+  "Villupuram": ["Gingee", "Kandachipuram", "Marakanam", "Melmalaiyanur", "Thiruvennainallur", "Tindivanam", "Vanur", "Vikravandi", "Villupuram"],
+  "Virudhunagar": ["Aruppukottai", "Kariyapatti", "Rajapalayam", "Sathur", "Sivakasi", "Srivilliputhur", "Tiruchuli", "Vembakottai", "Virudhunagar", "Watrap"],
+};
+
+export function isRegistrationTaluk(district: string, taluk: string): boolean {
+  return Object.prototype.hasOwnProperty.call(registrationDistricts, district) &&
+    registrationDistricts[district].includes(taluk);
+}

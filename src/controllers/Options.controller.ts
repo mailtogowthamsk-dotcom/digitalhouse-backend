@@ -4,6 +4,11 @@ import { success, error } from "../utils/response";
 import { masterDataService } from "../services/MasterData.service";
 import { Location, Kulam } from "../models";
 import { MDM_TYPE_CODES } from "../constants/masterData.constants";
+import { registrationDistricts } from "../constants/registrationDistricts";
+
+export function getRegistrationDistricts(_req: Request, res: Response) {
+  return success(res, { districts: registrationDistricts });
+}
 
 /** GET /api/options/locations — legacy; prefers MDM DISTRICT, falls back to locations table */
 export async function getLocations(_req: Request, res: Response) {

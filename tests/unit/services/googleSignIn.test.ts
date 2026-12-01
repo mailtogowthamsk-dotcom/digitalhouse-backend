@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { authenticateWithGoogle, verifyGoogleIdToken } from "../../../src/services/googleAuth.service";
+import { authenticateWithGoogle, linkGoogleAfterOtp, verifyGoogleIdToken } from "../../../src/services/googleAuth.service";
+import type { User } from "../../../src/models/User.model";
 
 const mocks = vi.hoisted(() => ({
   findOne: vi.fn(),
+  findByPk: vi.fn(),
   create: vi.fn(),
   issueToken: vi.fn(),
   verifyIdToken: vi.fn()
@@ -14,7 +16,10 @@ vi.mock("google-auth-library", () => ({
   }
 }));
 vi.mock("../../../src/models", () => ({
-  User: { findOne: mocks.findOne, create: mocks.create }
+  User: { findOne: mocks.findOne, findByPk: mocks.findByPk, create: mocks.create }
+}));
+vi.mock("../../../src/config/db", () => ({
+  sequelize: { transaction: (run: (tx: unknown) => unknown) => run({ LOCK: { UPDATE: "UPDATE" } }) }
 }));
 vi.mock("../../../src/utils/jwt.util", () => ({ signAccessToken: mocks.issueToken }));
 vi.mock("../../../src/services/user.service", () => ({
@@ -66,10 +71,29 @@ describe("Google sign-in", () => {
     const user = { id: 4, status: "APPROVED", update: vi.fn() };
     mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(user);
     await expect(authenticateWithGoogle("google-token")).rejects.toMatchObject({
-      code: "GOOGLE_ACCOUNT_CONFLICT"
+      code: "GOOGLE_ACCOUNT_CONFLICT",
+      email: "test@gmail.com"
     });
     expect(user.update).not.toHaveBeenCalled();
     expect(mocks.issueToken).not.toHaveBeenCalled();
+  });
+
+  it("links the verified Google subject to the same approved account after OTP", async () => {
+    const user = { id: 4, email: "test@gmail.com", status: "APPROVED", update: vi.fn() };
+    mocks.findByPk.mockResolvedValue(user);
+    mocks.findOne.mockResolvedValue(null);
+    await expect(linkGoogleAfterOtp(user as unknown as User, "google-token")).resolves.toBe(true);
+    expect(user.update).toHaveBeenCalledWith(expect.objectContaining({ googleId: "google-id",
+      linkedProviders: expect.arrayContaining(["GOOGLE"]) }), expect.objectContaining({ transaction: expect.anything() }));
+  });
+
+  it("rejects a mismatched email or Google subject already assigned elsewhere", async () => {
+    const user = { id: 4, email: "test@gmail.com", status: "APPROVED", update: vi.fn() };
+    await expect(linkGoogleAfterOtp({ ...user, email: "other@gmail.com" } as unknown as User, "google-token")).resolves.toBe(false);
+    mocks.findByPk.mockResolvedValue(user);
+    mocks.findOne.mockResolvedValue({ id: 5 });
+    await expect(linkGoogleAfterOtp(user as unknown as User, "google-token")).resolves.toBe(false);
+    expect(user.update).not.toHaveBeenCalled();
   });
 
   it.each([

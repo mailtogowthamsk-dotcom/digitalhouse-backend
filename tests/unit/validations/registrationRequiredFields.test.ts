@@ -10,6 +10,7 @@ const manual = {
   fatherName: "Rajan",
   address: "12 Main Street",
   location: "Coimbatore",
+  taluk: "Pollachi",
   kulam: "Kongu"
 };
 
@@ -18,6 +19,7 @@ const google = {
   gender: "Male",
   dob: "1995-01-01",
   district: "Coimbatore",
+  taluk: "Pollachi",
   kulam: "Kongu",
   mobile: "+91 98765 43210",
   fatherName: "Rajan",
@@ -25,6 +27,15 @@ const google = {
 };
 
 describe("registration required fields", () => {
+  it("requires a taluk belonging to the chosen district", () => {
+    expect(registerSchema.parse(manual).taluk).toBe("Pollachi");
+    expect(registerSchema.safeParse({ ...manual, taluk: undefined }).success).toBe(false);
+    expect(registerSchema.safeParse({ ...manual, location: "Erode" }).success).toBe(false);
+    expect(completeGoogleProfileSchema.safeParse({ ...google, taluk: "" }).success).toBe(false);
+    expect(completeGoogleProfileSchema.safeParse({ ...google, district: "Erode" }).success).toBe(false);
+    expect(completeGoogleProfileSchema.parse({ ...google, district: "Erode", taluk: "Bhavani" }).taluk).toBe("Bhavani");
+  });
+
   it("requires a valid gender for manual and Google-assisted registration", () => {
     expect(registerSchema.safeParse({ ...manual, gender: undefined }).success).toBe(false);
     expect(registerSchema.safeParse({ ...manual, gender: "  " }).success).toBe(false);

@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { normalizeMobile } from "../utils/mobile.util";
+import { isRegistrationTaluk } from "../constants/registrationDistricts";
+
+const talukSchema = z.string().trim().min(1, "Please select your taluk.").max(120);
+const talukValidation = { path: ["taluk"], message: "Please select a taluk from your district." };
 
 const usernameSchema = z
   .string()
@@ -56,6 +60,7 @@ export const registerSchema = z.object({
   address: z.string().trim().min(1, "Please enter your address.").max(1000),
   workStudyDetails: z.string().max(2000).trim().optional().nullable(),
   location: z.string().min(1, "Please select your location.").max(120).trim(),
+  taluk: talukSchema,
   kulam: z.string().min(1, "Please select your Kulam.").max(80).trim(),
   profilePhoto: z.string().max(2000).trim().optional().nullable(),
   govtIdType: z.string().max(40).trim().optional().nullable(),
@@ -76,7 +81,7 @@ export const registerSchema = z.object({
     .min(1)
     .max(20)
     .optional()
-});
+}).refine(({ location, taluk }) => isRegistrationTaluk(location, taluk), talukValidation);
 
 /** Login request: email only */
 export const loginRequestSchema = z.object({
@@ -86,7 +91,8 @@ export const loginRequestSchema = z.object({
 /** OTP verify: email + 6-digit OTP */
 export const verifyOtpSchema = z.object({
   email: z.string().email().max(191),
-  otp: z.string().regex(/^\d{6}$/)
+  otp: z.string().regex(/^\d{6}$/),
+  googleIdToken: z.string().min(20).max(8192).optional()
 });
 
 export const googleAuthSchema = z.object({
@@ -102,6 +108,7 @@ export const completeGoogleProfileSchema = z.object({
     .trim()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Please select a valid date of birth."),
   district: z.string().min(1, "Please select your district.").max(80).trim(),
+  taluk: talukSchema,
   kulam: z.string().min(1, "Please select your Kulam.").max(80).trim(),
   mobile: mobileSchema,
   location: z.string().max(120).trim().optional().nullable(),
@@ -126,7 +133,7 @@ export const completeGoogleProfileSchema = z.object({
     .max(20)
     .optional(),
   referralCode: z.string().max(20).trim().optional().nullable()
-});
+}).refine(({ district, taluk }) => isRegistrationTaluk(district, taluk), talukValidation);
 
 export const submitReferralCodeSchema = z.object({
   referralCode: z.string().min(1).max(20).trim()

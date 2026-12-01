@@ -1,4 +1,5 @@
 import { UserProfile } from "../models";
+import type { Transaction } from "sequelize";
 
 const EMPTY_SECTIONS = {
   community: {},
@@ -24,7 +25,15 @@ function isUniqueUserIdConflict(err: unknown): boolean {
  * Lazily create a UserProfile row for a user.
  * Safe under concurrent GET /profile/me (mobile often fires the route twice).
  */
-export async function ensureUserProfile(userId: number): Promise<UserProfile> {
+export async function ensureUserProfile(userId: number, transaction?: Transaction): Promise<UserProfile> {
+  if (transaction) {
+    const [profile] = await UserProfile.findOrCreate({
+      where: { userId },
+      defaults: { userId, ...EMPTY_SECTIONS } as any,
+      transaction
+    });
+    return profile;
+  }
   const existing = await UserProfile.findOne({ where: { userId } });
   if (existing) return existing;
 

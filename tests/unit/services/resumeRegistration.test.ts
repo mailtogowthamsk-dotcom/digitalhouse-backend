@@ -45,6 +45,7 @@ const input = {
   fatherName: "Rajan",
   address: "12 Main Street",
   location: "Coimbatore",
+  taluk: "Pollachi",
   kulam: "Kongu",
   profilePhoto: "profiles/test.jpg"
 };
@@ -166,6 +167,10 @@ describe("Resume an incomplete Google registration", () => {
     mocks.update.mockResolvedValue([1]);
 
     await expect(register(input, 5)).resolves.toEqual(resumedUser);
+    expect(mocks.updateProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ community: expect.objectContaining({ nativeTaluk: "Pollachi" }) }),
+      { transaction: mocks.transaction }
+    );
     expect(mocks.update).toHaveBeenCalledWith(
       expect.objectContaining({ profileComplete: true, profilePhoto: input.profilePhoto }),
       expect.objectContaining({

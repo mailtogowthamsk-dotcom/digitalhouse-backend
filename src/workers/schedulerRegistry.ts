@@ -32,6 +32,7 @@ import {
 } from "../services/StoriesExpiry.service";
 
 import { startPublicationJobs, stopPublicationJobs } from "../services/ProminentPublication.service";
+import { startPostNotificationJobs, stopPostNotificationJobs } from "../services/PostNotificationJobs.service";
 
 export function startAllScheduledJobs(): void {
   startMatrimonySubscriptionJobs();
@@ -42,6 +43,7 @@ export function startAllScheduledJobs(): void {
   startAdvertisementLifecycleJobs();
   startStoriesExpiryJobs();
   startPublicationJobs();
+  startPostNotificationJobs();
 }
 
 export async function stopAllScheduledJobs(): Promise<void> {
@@ -53,7 +55,7 @@ export async function stopAllScheduledJobs(): Promise<void> {
     stopOrphanMediaCleanupJobs();
     stopAdvertisementLifecycleJobs();
     stopStoriesExpiryJobs();
-    await stopPublicationJobs();
+    await Promise.all([stopPublicationJobs(), stopPostNotificationJobs()]);
   } catch (e) {
     console.warn("[scheduler] stop jobs:", e);
   }

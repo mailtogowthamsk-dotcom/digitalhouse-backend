@@ -90,8 +90,8 @@ describe("Registration status and session handoff", () => {
 
   it("issues only onboarding credentials on both normal form submissions", async () => {
     const fields = {
-      fullName: "New member", username: "newmember", email: "new@example.com",
-      mobile: "9876543210", fatherName: "Parent", address: "Street", location: "Coimbatore",
+      fullName: "New member", username: "newmember", email: "new@example.com", gender: "Male",
+      mobile: "9876543210", fatherName: "Parent", address: "Street", location: "Coimbatore", taluk: "Pollachi",
       kulam: "Kongu"
     };
     const manual = response();
@@ -117,8 +117,8 @@ describe("Registration status and session handoff", () => {
       state.assertLegal.mockRejectedValueOnce(Object.assign(new Error("Review the legal agreements."), { code, status }));
       const { res, mock } = response();
       await register({ body: {
-        fullName: "New member", username: "newmember", email: "new@example.com",
-        mobile: "9876543210", fatherName: "Parent", address: "Street", location: "Coimbatore",
+        fullName: "New member", username: "newmember", email: "new@example.com", gender: "Male",
+        mobile: "9876543210", fatherName: "Parent", address: "Street", location: "Coimbatore", taluk: "Pollachi",
         kulam: "Kongu"
       } } as SessionRequest, res);
       expect(mock.status).toHaveBeenCalledWith(status);
