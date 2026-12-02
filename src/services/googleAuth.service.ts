@@ -14,6 +14,7 @@ import { mergeLinkedProvider, ensureLinkedProviders } from "../utils/authProvide
 import { toAuthUser } from "./user.service";
 import { registrationStatusService } from "./RegistrationStatus.service";
 import { toStorageKeyIfR2 } from "../utils/r2Client";
+import { isWaitingRegistrationStatus } from "../constants/registrationStatus.constants";
 
 export type GoogleTokenPayload = {
   sub: string;
@@ -110,6 +111,15 @@ export async function authenticateWithGoogle(
   if (!user) {
     const existing = await User.findOne({ where: { email: google.email } });
     if (!existing) return { registrationRequired: true, email: google.email };
+    if (!existing.googleId && google.authoritativeEmail && isWaitingRegistrationStatus(existing.status)) {
+      return {
+        accessToken: signAccessToken({ userId: existing.id, purpose: "registration" }),
+        user: toAuthUser(existing),
+        isNewUser: false,
+        linkedExistingAccount: false,
+        needsProfileCompletion: !existing.profileComplete
+      };
+    }
     const canLink = !existing.googleId && existing.status === "APPROVED" && google.email_verified;
     if (canLink && google.authoritativeEmail) {
       user = await linkVerifiedGoogleAccount(existing.id, google);

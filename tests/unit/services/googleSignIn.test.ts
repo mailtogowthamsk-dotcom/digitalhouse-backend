@@ -94,8 +94,18 @@ describe("Google sign-in", () => {
     expect(mocks.issueToken).not.toHaveBeenCalled();
   });
 
+  it.each(["PENDING", "PENDING_REVIEW"])("opens registration status for an unlinked %s account", async (status) => {
+    const user = { id: 4, email: "test@gmail.com", status, googleId: null, profileComplete: true, update: vi.fn() };
+    mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(user);
+    await expect(authenticateWithGoogle("google-token")).resolves.toMatchObject({
+      accessToken: "test-session", user: { id: 4 }, needsProfileCompletion: false
+    });
+    expect(mocks.issueToken).toHaveBeenCalledWith({ userId: 4, purpose: "registration" });
+    expect(user.update).not.toHaveBeenCalled();
+  });
+
   it.each([
-    [{ status: "PENDING", googleId: null }, "account_not_approved"],
+    [{ status: "SUSPENDED", googleId: null }, "account_not_approved"],
     [{ status: "APPROVED", googleId: "a-different-subject" }, "different_google_subject"]
   ])("does not link ineligible existing accounts", async (account, conflictReason) => {
     mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 4, ...account });
