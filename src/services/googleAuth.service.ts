@@ -1,4 +1,5 @@
 import { OAuth2Client } from "google-auth-library";
+import { UniqueConstraintError } from "sequelize";
 import { sequelize } from "../config/db";
 import { User } from "../models";
 import { signAccessToken } from "../utils/jwt.util";
@@ -104,20 +105,26 @@ export async function authenticateWithGoogle(
 ): Promise<GoogleAuthResult | GoogleRegistrationRequired> {
   const google = await verifyGoogleIdToken(idToken, { allowUnverifiedEmail: true });
 
-  const user = await User.findOne({ where: { googleId: google.sub } });
+  let user = await User.findOne({ where: { googleId: google.sub } });
+  let linkedExistingAccount = false;
   if (!user) {
     const existing = await User.findOne({ where: { email: google.email } });
-    if (existing) {
-      const canLink = !existing.googleId && existing.status === "APPROVED" && google.email_verified;
-      throw Object.assign(new Error(canLink
+    if (!existing) return { registrationRequired: true, email: google.email };
+    const canLink = !existing.googleId && existing.status === "APPROVED" && google.email_verified;
+    if (canLink && google.authoritativeEmail) {
+      user = await linkVerifiedGoogleAccount(existing.id, google);
+      linkedExistingAccount = user !== null;
+    }
+    if (!user) {
+      const requiresOtp = canLink && !google.authoritativeEmail;
+      throw Object.assign(new Error(requiresOtp
         ? "Verify this account with an email code to connect Google."
         : "This email already has an account. Sign in with email OTP."), {
         status: 409,
         code: "GOOGLE_ACCOUNT_CONFLICT",
-        email: canLink ? google.email : undefined
+        email: requiresOtp ? google.email : undefined
       });
     }
-    return { registrationRequired: true, email: google.email };
   }
   registrationStatusService.assertCanIssueSession(user);
   await user.update({
@@ -136,7 +143,7 @@ export async function authenticateWithGoogle(
     accessToken,
     user: toAuthUser(user),
     isNewUser: false,
-    linkedExistingAccount: false,
+    linkedExistingAccount,
     needsProfileCompletion
   };
 }
@@ -146,18 +153,26 @@ export async function linkGoogleAfterOtp(user: User, idToken: string): Promise<b
   if (user.status !== "APPROVED") return false;
   const google = await verifyGoogleIdToken(idToken);
   if (google.email !== user.email.trim().toLowerCase()) return false;
+  return Boolean(await linkVerifiedGoogleAccount(user.id, google));
+}
 
-  return sequelize.transaction(async (transaction) => {
-    const current = await User.findByPk(user.id, { transaction, lock: transaction.LOCK.UPDATE });
-    if (!current || current.status !== "APPROVED" || current.email.trim().toLowerCase() !== google.email) return false;
-    if (current.googleId) return current.googleId === google.sub;
-    if (await User.findOne({ where: { googleId: google.sub }, attributes: ["id"], transaction })) return false;
-    await current.update({
-      googleId: google.sub,
-      linkedProviders: mergeLinkedProvider(ensureLinkedProviders(current), AUTH_PROVIDERS.GOOGLE)
-    }, { transaction });
-    return true;
-  });
+async function linkVerifiedGoogleAccount(userId: number, google: GoogleTokenPayload): Promise<User | null> {
+  try {
+    return await sequelize.transaction(async (transaction) => {
+      const current = await User.findByPk(userId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!current || current.status !== "APPROVED" || current.email.trim().toLowerCase() !== google.email) return null;
+      if (current.googleId) return current.googleId === google.sub ? current : null;
+      if (await User.findOne({ where: { googleId: google.sub }, attributes: ["id"], transaction })) return null;
+      await current.update({
+        googleId: google.sub,
+        linkedProviders: mergeLinkedProvider(ensureLinkedProviders(current), AUTH_PROVIDERS.GOOGLE)
+      }, { transaction });
+      return current;
+    });
+  } catch (error) {
+    if (error instanceof UniqueConstraintError) return null;
+    throw error;
+  }
 }
 
 export type CompleteGoogleProfileInput = {

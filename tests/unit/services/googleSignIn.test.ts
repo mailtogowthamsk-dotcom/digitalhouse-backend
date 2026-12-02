@@ -67,14 +67,41 @@ describe("Google sign-in", () => {
     expect(mocks.issueToken).toHaveBeenCalledWith({ userId: 4 });
   });
 
-  it("does not silently link an existing account found only by email", async () => {
+  it("signs in to the same approved account when Google can verify ownership of its email", async () => {
+    const user = { id: 4, email: "test@gmail.com", status: "APPROVED", profileComplete: true, update: vi.fn() };
+    mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(user).mockResolvedValueOnce(null);
+    mocks.findByPk.mockResolvedValue(user);
+    await expect(authenticateWithGoogle("google-token")).resolves.toMatchObject({
+      accessToken: "test-session", user: { id: 4 }, linkedExistingAccount: true, needsProfileCompletion: false
+    });
+    expect(user.update).toHaveBeenCalledWith(expect.objectContaining({ googleId: "google-id" }), expect.anything());
+    expect(mocks.issueToken).toHaveBeenCalledWith({ userId: 4 });
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("requires email OTP when Google cannot authoritatively verify ownership", async () => {
+    mocks.verifyIdToken.mockResolvedValue({
+      getPayload: () => ({ sub: "google-id", email: "test@example.com", email_verified: true })
+    });
     const user = { id: 4, status: "APPROVED", update: vi.fn() };
     mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(user);
     await expect(authenticateWithGoogle("google-token")).rejects.toMatchObject({
       code: "GOOGLE_ACCOUNT_CONFLICT",
-      email: "test@gmail.com"
+      email: "test@example.com"
     });
     expect(user.update).not.toHaveBeenCalled();
+    expect(mocks.issueToken).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: "PENDING", googleId: null },
+    { status: "APPROVED", googleId: "a-different-subject" }
+  ])("does not link ineligible existing accounts", async (account) => {
+    mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 4, ...account });
+    await expect(authenticateWithGoogle("google-token")).rejects.toMatchObject({
+      code: "GOOGLE_ACCOUNT_CONFLICT", email: undefined
+    });
+    expect(mocks.findByPk).not.toHaveBeenCalled();
     expect(mocks.issueToken).not.toHaveBeenCalled();
   });
 
