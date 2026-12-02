@@ -67,6 +67,16 @@ describe("Google sign-in", () => {
     expect(mocks.issueToken).toHaveBeenCalledWith({ userId: 4 });
   });
 
+  it("does not sign in to a different app email through a saved Google subject", async () => {
+    const user = { id: 4, googleId: "google-id", email: "other@gmail.com", status: "APPROVED", update: vi.fn() };
+    mocks.findOne.mockResolvedValueOnce(user);
+    await expect(authenticateWithGoogle("google-token")).rejects.toMatchObject({
+      status: 409, conflictReason: "linked_email_mismatch"
+    });
+    expect(user.update).not.toHaveBeenCalled();
+    expect(mocks.issueToken).not.toHaveBeenCalled();
+  });
+
   it("signs in to the same approved account when Google can verify ownership of its email", async () => {
     const user = { id: 4, email: "test@gmail.com", status: "APPROVED", profileComplete: true, update: vi.fn() };
     mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(user).mockResolvedValueOnce(null);
@@ -150,6 +160,7 @@ describe("Google sign-in", () => {
   it("allows an existing incomplete Google account to authenticate for registration recovery", async () => {
     mocks.findOne.mockResolvedValue({
       id: 5,
+      email: "test@gmail.com",
       status: "PENDING",
       profileComplete: false,
       update: vi.fn()

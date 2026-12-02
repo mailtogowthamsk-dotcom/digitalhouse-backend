@@ -145,6 +145,13 @@ export async function authenticateWithGoogle(
       });
     }
   }
+  if (user.email.trim().toLowerCase() !== google.email) {
+    throw Object.assign(new Error("This Google account does not match the email on the linked profile. Sign in with the email registered in the app."), {
+      status: 409,
+      code: "GOOGLE_ACCOUNT_CONFLICT",
+      conflictReason: "linked_email_mismatch"
+    });
+  }
   registrationStatusService.assertCanIssueSession(user);
   await user.update({
     emailVerified: user.emailVerified || (google.authoritativeEmail && user.email === google.email),
