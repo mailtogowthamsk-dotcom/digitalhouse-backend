@@ -117,11 +117,17 @@ export async function authenticateWithGoogle(
     }
     if (!user) {
       const requiresOtp = canLink && !google.authoritativeEmail;
+      const conflictReason = existing.googleId ? "different_google_subject"
+        : existing.status !== "APPROVED" ? "account_not_approved"
+        : !google.email_verified ? "google_email_unverified"
+        : requiresOtp ? "email_otp_required"
+        : "link_conflict";
       throw Object.assign(new Error(requiresOtp
         ? "Verify this account with an email code to connect Google."
         : "This email already has an account. Sign in with email OTP."), {
         status: 409,
         code: "GOOGLE_ACCOUNT_CONFLICT",
+        conflictReason,
         email: requiresOtp ? google.email : undefined
       });
     }

@@ -87,6 +87,7 @@ describe("Google sign-in", () => {
     mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(user);
     await expect(authenticateWithGoogle("google-token")).rejects.toMatchObject({
       code: "GOOGLE_ACCOUNT_CONFLICT",
+      conflictReason: "email_otp_required",
       email: "test@example.com"
     });
     expect(user.update).not.toHaveBeenCalled();
@@ -94,12 +95,12 @@ describe("Google sign-in", () => {
   });
 
   it.each([
-    { status: "PENDING", googleId: null },
-    { status: "APPROVED", googleId: "a-different-subject" }
-  ])("does not link ineligible existing accounts", async (account) => {
+    [{ status: "PENDING", googleId: null }, "account_not_approved"],
+    [{ status: "APPROVED", googleId: "a-different-subject" }, "different_google_subject"]
+  ])("does not link ineligible existing accounts", async (account, conflictReason) => {
     mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 4, ...account });
     await expect(authenticateWithGoogle("google-token")).rejects.toMatchObject({
-      code: "GOOGLE_ACCOUNT_CONFLICT", email: undefined
+      code: "GOOGLE_ACCOUNT_CONFLICT", conflictReason, email: undefined
     });
     expect(mocks.findByPk).not.toHaveBeenCalled();
     expect(mocks.issueToken).not.toHaveBeenCalled();

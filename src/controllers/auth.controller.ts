@@ -313,6 +313,9 @@ export async function googleAuth(req: Request, res: Response) {
     const status = e?.status ?? 401;
     const message = e?.message ?? "Google sign-in failed";
     console.warn(`[auth/google] fail status=${status} code=${e?.code ?? "?"} message=${message}`);
+    if (e?.code === "GOOGLE_ACCOUNT_CONFLICT" && e.conflictReason) {
+      console.warn(`[auth/google] conflict reason=${e.conflictReason}`);
+    }
     if (e?.code === "GOOGLE_ACCOUNT_CONFLICT" && e.email) {
       return res.status(409).json({ ok: false, code: "GOOGLE_LINK_OTP_REQUIRED", message, email: e.email });
     }
