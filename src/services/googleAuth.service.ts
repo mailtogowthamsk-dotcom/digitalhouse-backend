@@ -132,9 +132,12 @@ export async function authenticateWithGoogle(
         : !google.email_verified ? "google_email_unverified"
         : requiresOtp ? "email_otp_required"
         : "link_conflict";
-      throw Object.assign(new Error(requiresOtp
-        ? "Verify this account with an email code to connect Google."
-        : "This email already has an account. Sign in with email OTP."), {
+      const message = existing.googleId
+        ? "This profile is linked to a different Google account. Choose the linked Google account, or sign in with email."
+        : requiresOtp
+          ? "Verify this account with an email code to connect Google."
+          : "This email already has an account. Sign in with email OTP.";
+      throw Object.assign(new Error(message), {
         status: 409,
         code: "GOOGLE_ACCOUNT_CONFLICT",
         conflictReason,
