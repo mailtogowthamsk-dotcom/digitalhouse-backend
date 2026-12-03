@@ -1,4 +1,4 @@
-import { Op } from "sequelize";
+import { Op, type CreationAttributes } from "sequelize";
 import { Message, Story, StoryLike, StoryView, User } from "../models";
 import { hasAcceptedConnection } from "./Connection.service";
 import { getAcceptedConnectionUserIds } from "./PostVisibility.service";
@@ -260,12 +260,22 @@ export async function createStory(
   const createdByAdminEmail = isOfficial
     ? opts.createdByAdminEmail?.trim()?.slice(0, 191) || null
     : null;
+  const persistStory = async (values: CreationAttributes<Story>) => {
+    if (!isOfficial) return Story.create(values);
+    const { sequelize } = await import("../config/db");
+    const { enqueueOfficialStoryNotification } = await import("./PostNotificationJobs.service");
+    return sequelize.transaction(async (transaction) => {
+      const story = await Story.create(values, { transaction });
+      await enqueueOfficialStoryNotification(story, transaction);
+      return story;
+    });
+  };
 
   if (input.media_type === "text") {
     const caption = normalizeStoryCaption(input.caption);
     if (!caption) serviceError("Text is required", 400, "TEXT_REQUIRED");
     const now = new Date();
-    const story = await Story.create({
+    const story = await persistStory({
       userId,
       mediaType: "text",
       mediaUrl: STORY_TEXT_MEDIA_KEY,
@@ -351,7 +361,7 @@ export async function createStory(
 
   let story: Story;
   try {
-    story = await Story.create({
+    story = await persistStory({
       userId,
       mediaType: input.media_type,
       mediaUrl,

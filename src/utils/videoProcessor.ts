@@ -38,6 +38,7 @@ export type OptimizeVideoResult = {
 };
 
 const MAX_EDGE = 1080;
+const FEED_MAX_EDGE = 1920;
 /** Soft reject above this before re-encode (bits/sec). */
 const MAX_INPUT_BITRATE = 12_000_000;
 const processingLocks = new Set<string>();
@@ -208,22 +209,22 @@ export function chooseTargetBitrate(width: number, height: number, durationSec: 
   return Math.max(1_500_000, Math.min(5_000_000, bps));
 }
 
-function isAlreadyOptimized(probe: VideoProbeInfo, targetBitrate: number): boolean {
+function isAlreadyOptimized(probe: VideoProbeInfo, bitrateLimit: number, maxEdge: number): boolean {
   const longEdge = Math.max(probe.width || 0, probe.height || 0);
   const okVideo = probe.videoCodec === "h264" || probe.videoCodec === "avc1";
   const okAudio = !probe.audioCodec || probe.audioCodec === "aac";
   const okFmt = /mp4|mov|m4a|ismv/i.test(probe.formatName);
-  const bitrateOk = !probe.bitrate || probe.bitrate <= targetBitrate * 1.25;
-  return okVideo && okAudio && okFmt && longEdge > 0 && longEdge <= MAX_EDGE && bitrateOk;
+  const bitrateOk = !probe.bitrate || probe.bitrate <= bitrateLimit;
+  return okVideo && okAudio && okFmt && longEdge > 0 && longEdge <= maxEdge && bitrateOk;
 }
 
-function scaleFilter(width: number, height: number): string {
+function scaleFilter(width: number, height: number, maxEdge: number): string {
   const long = Math.max(width, height);
-  if (long <= MAX_EDGE) return "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+  if (long <= maxEdge) return "scale=trunc(iw/2)*2:trunc(ih/2)*2";
   if (width >= height) {
-    return `scale=${MAX_EDGE}:-2`;
+    return `scale=${maxEdge}:-2`;
   }
-  return `scale=-2:${MAX_EDGE}`;
+  return `scale=-2:${maxEdge}`;
 }
 
 /**
@@ -231,7 +232,8 @@ function scaleFilter(width: number, height: number): string {
  */
 export async function optimizeVideoBuffer(
   input: Buffer,
-  lockKey: string
+  lockKey: string,
+  options: { feedPost?: boolean } = {}
 ): Promise<OptimizeVideoResult> {
   if (processingLocks.has(lockKey)) {
     throw Object.assign(new Error("Video processing already in progress"), { status: 409 });
@@ -251,23 +253,25 @@ export async function optimizeVideoBuffer(
     await fs.promises.writeFile(inPath, input);
     const probe = await probeVideoFile(inPath);
     assertVideoAllowed(probe, input.length, { requireCompliantCodecs: false });
+    const maxEdge = options.feedPost ? FEED_MAX_EDGE : MAX_EDGE;
 
     const outW =
       probe.width >= probe.height
-        ? Math.min(MAX_EDGE, probe.width || MAX_EDGE)
+        ? Math.min(maxEdge, probe.width || maxEdge)
         : Math.round(
-            ((probe.width || 1) / (probe.height || 1)) * Math.min(MAX_EDGE, probe.height || MAX_EDGE)
+            ((probe.width || 1) / (probe.height || 1)) * Math.min(maxEdge, probe.height || maxEdge)
           );
     const outH =
       probe.height > probe.width
-        ? Math.min(MAX_EDGE, probe.height || MAX_EDGE)
+        ? Math.min(maxEdge, probe.height || maxEdge)
         : Math.round(
-            ((probe.height || 1) / (probe.width || 1)) * Math.min(MAX_EDGE, probe.width || MAX_EDGE)
+            ((probe.height || 1) / (probe.width || 1)) * Math.min(maxEdge, probe.width || maxEdge)
           );
-    const bitrate = chooseTargetBitrate(outW || MAX_EDGE, outH || MAX_EDGE, probe.durationSec);
+    const bitrate = chooseTargetBitrate(outW || maxEdge, outH || maxEdge, probe.durationSec);
 
     // Already mobile-friendly: remux only (faststart) — no second generation loss.
-    const remuxOnly = isAlreadyOptimized(probe, bitrate);
+    const remuxBitrateLimit = options.feedPost ? Math.max(5_500_000, bitrate * 1.25) : bitrate * 1.25;
+    const remuxOnly = isAlreadyOptimized(probe, remuxBitrateLimit, maxEdge);
     const args = remuxOnly
       ? [
           "-y",
@@ -294,7 +298,7 @@ export async function optimizeVideoBuffer(
           "-map_metadata",
           "0",
           "-vf",
-          scaleFilter(probe.width || MAX_EDGE, probe.height || MAX_EDGE),
+          scaleFilter(probe.width || maxEdge, probe.height || maxEdge, maxEdge),
           "-c:v",
           "libx264",
           "-preset",
@@ -302,7 +306,7 @@ export async function optimizeVideoBuffer(
           "-profile:v",
           "main",
           "-level",
-          "4.0",
+          options.feedPost ? "4.2" : "4.0",
           "-pix_fmt",
           "yuv420p",
           "-b:v",

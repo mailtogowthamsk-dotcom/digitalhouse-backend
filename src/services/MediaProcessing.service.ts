@@ -260,7 +260,7 @@ async function finalizeVideo(row: MediaFile): Promise<ProcessedMedia> {
 
   if (optimizeOn) {
     try {
-      const optimized = await optimizeVideoBuffer(raw, `media-${row.id}`);
+      const optimized = await optimizeVideoBuffer(raw, `media-${row.id}`, { feedPost: row.module === "posts" });
       videoBuf = optimized.buffer;
       width = optimized.width;
       height = optimized.height;

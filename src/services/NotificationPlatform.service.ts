@@ -36,6 +36,7 @@ export type NotificationDto = {
   actionType: string | null;
   actionTargetId: string | null;
   prominentPersonId?: string;
+  officialStoryId?: string;
   actorUserId: number | null;
   actorName: string | null;
   groupCount: number;
@@ -141,7 +142,11 @@ export async function toNotificationDto(row: Notification): Promise<Notification
     image: row.imageUrl ?? actor.image,
     actionType: row.actionType,
     // Older clients treat any unknown action with a target as a feed post.
-    actionTargetId: row.actionType === NOTIFICATION_ACTIONS.OPEN_PROMINENT_PERSON ? null : row.actionTargetId,
+    actionTargetId: row.actionType === NOTIFICATION_ACTIONS.OPEN_PROMINENT_PERSON ||
+      row.actionType === NOTIFICATION_ACTIONS.OPEN_OFFICIAL_STORY ? null : row.actionTargetId,
+    ...(row.actionType === NOTIFICATION_ACTIONS.OPEN_OFFICIAL_STORY && row.actionTargetId
+      ? { officialStoryId: row.actionTargetId }
+      : {}),
     ...(row.actionType === NOTIFICATION_ACTIONS.OPEN_PROMINENT_PERSON && row.actionTargetId
       ? { prominentPersonId: row.actionTargetId }
       : {}),
@@ -566,6 +571,7 @@ async function queuePushNotification(userId: number, dto: NotificationDto): Prom
       category: dto.category,
       actionType: dto.actionType ?? "",
       actionTargetId: dto.actionTargetId ?? "",
+      ...(dto.officialStoryId ? { officialStoryId: dto.officialStoryId } : {}),
       actorUserId: dto.actorUserId != null ? String(dto.actorUserId) : "",
       actorName: dto.actorName ?? ""
     }

@@ -1,11 +1,12 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { Op, QueryTypes, type Transaction } from "sequelize";
 import type { Post } from "../../../src/models/Post.model";
-import { enqueuePostNotification, isCommunityFeedPost, runPostNotificationJobs } from "../../../src/services/PostNotificationJobs.service";
+import { enqueuePostNotification, isCommunityFeedPost, runOfficialStoryNotificationJobs, runPostNotificationJobs } from "../../../src/services/PostNotificationJobs.service";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   findPost: vi.fn(),
+  findStory: vi.fn(),
   findAuthor: vi.fn(),
   findRecipients: vi.fn(),
   getBlockedUserIds: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("../../../src/config/db", () => ({ sequelize: { query: mocks.query } }))
 vi.mock("../../../src/models/Post.model", () => ({ POST_TYPES: [] }));
 vi.mock("../../../src/models", () => ({
   Post: { findByPk: mocks.findPost },
+  Story: { findByPk: mocks.findStory },
   User: { findByPk: mocks.findAuthor, findAll: mocks.findRecipients }
 }));
 vi.mock("../../../src/services/MatrimonySafety.service", () => ({ getBlockedUserIds: mocks.getBlockedUserIds }));
@@ -24,7 +26,7 @@ const published = {
   id: 11, userId: 9, postType: "ENTERTAINMENT", originalPostId: null, visibility: "PUBLIC",
   moderationStatus: "ACTIVE", safetyDecision: "SAFE", deletedAt: null
 } as const;
-const job = { postId: 11, recipientCursor: 0, expired: 0 };
+const job = { contentId: 11, recipientCursor: 0, expired: 0 };
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -104,5 +106,31 @@ describe("new Community Feed post notifications", () => {
     await runPostNotificationJobs();
     expect(mocks.findPost).not.toHaveBeenCalled();
     expect(mocks.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("official Story notifications", () => {
+  it("notifies approved members across communities even when Feed notifications are off", async () => {
+    vi.stubEnv("POST_NOTIFICATION", "N");
+    mocks.findStory.mockResolvedValue({ id: 11, isOfficial: true, expiresAt: new Date(Date.now() + 100_000) });
+    await runOfficialStoryNotificationJobs();
+    expect(mocks.findRecipients).toHaveBeenCalledWith(expect.objectContaining({
+      where: { status: "APPROVED", id: { [Op.gt]: 0 } }
+    }));
+    expect(mocks.dispatch).toHaveBeenCalledTimes(2);
+    expect(mocks.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "OFFICIAL_STORY_PUBLISHED", actionType: "OPEN_OFFICIAL_STORY",
+      actionTargetId: 11, dedupeKey: "official-story:11", force: true
+    }));
+  });
+
+  it.each([
+    { isOfficial: false, expiresAt: new Date(Date.now() + 100_000) },
+    { isOfficial: true, expiresAt: new Date(0) }
+  ])("skips non-official and expired stories", async (story) => {
+    mocks.findStory.mockResolvedValue(story);
+    await runOfficialStoryNotificationJobs();
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    expect(mocks.query).toHaveBeenCalledWith(expect.stringContaining("DELETE FROM official_story_notification_jobs"), expect.anything());
   });
 });

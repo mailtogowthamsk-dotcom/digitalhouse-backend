@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  enqueueStoryNotification: vi.fn(),
   Story: {
     findByPk: vi.fn(),
     findAll: vi.fn(),
@@ -30,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   getBlockedUserIds: vi.fn(),
   assertCanSendMessage: vi.fn()
 }));
+
+vi.mock("../../src/services/PostNotificationJobs.service", () => ({ enqueueOfficialStoryNotification: mocks.enqueueStoryNotification }));
 
 vi.mock("../../src/config/db", () => ({
   sequelize: {
@@ -208,8 +211,10 @@ describe("official stories", () => {
         isOfficial: true,
         createdByAdminEmail: "admin@test.com",
         userId: 99
-      })
+      }),
+      { transaction: expect.anything() }
     );
+    expect(mocks.enqueueStoryNotification).toHaveBeenCalledWith(expect.objectContaining({ id: 11 }), expect.anything());
     expect(out.is_official).toBe(true);
   });
 
