@@ -560,6 +560,8 @@ export async function markRead(me: number, otherUserId: number): Promise<{ readA
 
 export async function unreadCount(me: number): Promise<number> {
   return Message.count({
+    distinct: true,
+    col: "senderId",
     where: {
       recipientId: me,
       readAt: null,

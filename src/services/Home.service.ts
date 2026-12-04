@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
-import { User, Post, Notification, Message, PostLike, Comment } from "../models";
+import { User, Post, Notification, PostLike, Comment } from "../models";
+import { unreadCount as unreadMessageSenderCount } from "./Messages.service";
 import { sequelize } from "../config/db";
 import { toPublicUrlIfR2 } from "../utils/r2Client";
 
@@ -171,14 +172,7 @@ export async function getSummary(userId: number): Promise<HomeSummaryDto> {
     import("./NotificationPlatform.service").then((m) =>
       m.getUnreadCounts(userId).then((c) => c.total)
     ),
-    Message.count({
-      where: {
-        recipientId: userId,
-        readAt: null,
-        deletedForEveryoneAt: null,
-        deletedForRecipientAt: null
-      }
-    })
+    unreadMessageSenderCount(userId)
   ]);
 
   if (!user) throw new Error("User not found");
@@ -533,16 +527,7 @@ export async function getHomeBootstrap(
   ]);
   const [unreadTimed, unreadMessagesTimed] = await Promise.all([
     timedMs(() => notifMod.getUnreadCounts(userId)),
-    timedMs(() =>
-      Message.count({
-        where: {
-          recipientId: userId,
-          readAt: null,
-          deletedForEveryoneAt: null,
-          deletedForRecipientAt: null
-        }
-      })
-    )
+    timedMs(() => unreadMessageSenderCount(userId))
   ]);
   const stageAMs = Date.now() - stageAStarted;
 
