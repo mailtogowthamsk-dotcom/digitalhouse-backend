@@ -1,4 +1,5 @@
 import { Router, type Response } from "express";
+import { createHash } from "node:crypto";
 import { authMiddleware, type SessionRequest } from "../middlewares/auth.middleware";
 import { asyncHandler } from "../middlewares/asyncHandler";
 import { routeApiLimiter } from "../middlewares/rateLimit.middleware";
@@ -7,6 +8,71 @@ import { assertCanOpenSharedPost, createPostLink, findSharedPost, SHARE_ORIGIN }
 
 export const postLinkRouter = Router();
 postLinkRouter.use(routeApiLimiter(90));
+
+const sharePageStyles = `
+  :root { color-scheme: light; font-family: system-ui, -apple-system, sans-serif; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100svh; padding: 32px 20px;
+    display: grid; place-items: center; color: #132923;
+    background: radial-gradient(ellipse at 50% 0%, #dcebe2, #f7f8f2 68%);
+  }
+  main {
+    width: min(100%, 460px); padding: clamp(24px, 7vw, 48px);
+    border: 1px solid #dbe6de; border-radius: 28px; background: #fff;
+    box-shadow: 0 20px 60px #193a2914; text-align: center;
+  }
+  .brand { display: block; margin: 0 auto 24px; border-radius: 22px; object-fit: contain; }
+  h1 { margin: 0; font-size: clamp(28px, 6vw, 38px); line-height: 1.12; letter-spacing: -.035em; }
+  p { margin: 14px 0 0; color: #4a6258; line-height: 1.6; }
+  .actions { display: grid; gap: 12px; margin-top: 28px; }
+  .button {
+    display: grid; place-items: center; min-height: 50px; padding: 12px 16px;
+    border: 1px solid #cbdcd2; border-radius: 13px; color: #194b3c;
+    font-weight: 650; text-decoration: none;
+  }
+  .button:hover { background: #edf5f0; }
+  .primary { background: #175540; border-color: #175540; color: #fff; }
+  .primary:hover { background: #0d4131; }
+  .button:focus-visible { outline: 3px solid #23785d; outline-offset: 3px; }
+`;
+const shareStyleHash = createHash("sha256").update(sharePageStyles).digest("base64");
+
+function sendSharePage(res: Response, code?: string) {
+  const title = code ? "View post in Digital House" : "Post unavailable";
+  const description = code
+    ? "Open the app and sign in with an account that has access to this post."
+    : "This link no longer opens a Digital House post.";
+  // Keep the API's restrictive default policy and allow only these styles and brand images here.
+  res.set("Content-Security-Policy", `default-src 'none'; style-src 'sha256-${shareStyleHash}'; img-src ${SHARE_ORIGIN}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+  return res.status(code ? 200 : 404).type("html").send(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f7f8f2">
+<title>${title}</title>
+${code ? `<meta property="og:type" content="website">
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${description}">
+<meta property="og:image" content="${SHARE_ORIGIN}/assets/images/og-image.jpg">
+<meta property="og:url" content="${SHARE_ORIGIN}/p/${code}">` : ""}
+<style>${sharePageStyles}</style>
+</head>
+<body>
+<main aria-labelledby="page-title">
+<img class="brand" src="${SHARE_ORIGIN}/assets/images/app/app-logo.png" width="88" height="88" alt="Digital House">
+<h1 id="page-title">${title}</h1>
+<p>${description}</p>
+${code ? `<div class="actions">
+<a class="button primary" href="digitalhouse://p/${code}">Open in Digital House</a>
+<a class="button" href="${SHARE_ORIGIN}/app.html">Get the app</a>
+</div>` : ""}
+</main>
+</body>
+</html>`);
+}
 
 export async function createShareLink(req: SessionRequest, res: Response) {
   const postId = Number(req.params.postId);
@@ -23,35 +89,11 @@ postLinkRouter.get("/preview/:code", asyncHandler(async (req, res) => {
     await findSharedPost(code);
   } catch (cause) {
     if ((cause as { status?: number }).status !== 404) throw cause;
-    return res.status(404).type("html").send(
-      '<!doctype html><html lang="en"><meta charset="utf-8"><title>Post unavailable</title><h1>Post unavailable</h1><p>This link no longer opens a Digital House post.</p></html>'
-    );
+    return sendSharePage(res);
   }
 
-  const shareUrl = `${SHARE_ORIGIN}/p/${code}`;
   // The public response contains branding only, regardless of post audience.
-  return res.type("html").send(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>View post in Digital House</title>
-<meta property="og:type" content="website">
-<meta property="og:title" content="View post in Digital House">
-<meta property="og:description" content="Sign in to Digital House to view this shared post.">
-<meta property="og:image" content="${SHARE_ORIGIN}/assets/images/og-image.jpg">
-<meta property="og:url" content="${shareUrl}">
-</head>
-<body>
-<main>
-<h1>View post in Digital House</h1>
-<p>Sign in with an account that has access to the post.</p>
-<p><a href="digitalhouse://p/${code}">Open in Digital House</a></p>
-<p><a href="${SHARE_ORIGIN}/app.html">Get the app</a></p>
-</main>
-</body>
-</html>`);
+  return sendSharePage(res, code);
 }));
 
 postLinkRouter.get("/associations/assetlinks.json", (_req, res) => {

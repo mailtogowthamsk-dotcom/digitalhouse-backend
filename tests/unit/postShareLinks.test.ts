@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler } from "express";
+import { createHash } from "node:crypto";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,6 +61,13 @@ describe("post share links", () => {
     expect(result.headers["cache-control"]).toBe("no-store");
     expect(result.text).toContain(`https://konguvettuvagounder.com/p/${code}`);
     expect(result.text).toContain(`digitalhouse://p/${code}`);
+    expect(result.text).toContain("/assets/images/app/app-logo.png");
+    expect(result.text).toContain("/app.html");
+    const styles = result.text.match(/<style>([\s\S]+)<\/style>/)?.[1] ?? "";
+    expect(styles).toContain(".primary");
+    expect(result.headers["content-security-policy"]).toContain(
+      `'sha256-${createHash("sha256").update(styles).digest("base64")}'`
+    );
     expect(result.text).not.toContain(post.description);
     expect(result.text).not.toContain(post.mediaUrl);
     expect(result.text).not.toContain("/post/19");
