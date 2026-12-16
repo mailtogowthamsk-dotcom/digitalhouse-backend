@@ -46,6 +46,20 @@ function publicThumbnail(post: Post): string | null {
   return null;
 }
 
+export async function getPostSharePreference(userId: number, postId: number) {
+  const post = await Post.findByPk(postId);
+  if (!post || post.userId !== userId || post.originalPostId) throw unavailable();
+  assertShareable(post);
+  if (!publicThumbnail(post)) return { eligible: false, enabled: false };
+
+  const [link] = await sequelize.query<{ external_thumbnail_enabled: number; revoked_at: Date | null }>(
+    "SELECT external_thumbnail_enabled, revoked_at FROM post_share_links WHERE post_id = :postId",
+    { type: QueryTypes.SELECT, replacements: { postId }, useMaster: true }
+  );
+  if (link?.revoked_at) throw unavailable();
+  return { eligible: true, enabled: link?.external_thumbnail_enabled === 1 };
+}
+
 export async function createPostLink(userId: number, postId: number, externalThumbnail?: boolean) {
   const wrapper = await Post.findByPk(postId);
   if (!wrapper) throw unavailable();

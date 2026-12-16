@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler } from "express";
 import { createHash } from "node:crypto";
 import request from "supertest";
+import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { query, findByPk, ensureVisible, blockedUsers } = vi.hoisted(() => ({
@@ -27,7 +28,7 @@ vi.mock("../../src/middlewares/auth.middleware", () => ({
 
 import { authMiddleware } from "../../src/middlewares/auth.middleware";
 import { asyncHandler } from "../../src/middlewares/asyncHandler";
-import { createShareLink, postLinkRouter } from "../../src/routes/postLink.routes";
+import { createShareLink, postLinkRouter, readShareLinkPreference } from "../../src/routes/postLink.routes";
 
 const code = "A7bn2K_xR9sD6Bzq";
 const post = {
@@ -44,6 +45,7 @@ const app = express();
 app.use(express.json());
 app.use("/api/post-links", postLinkRouter);
 app.post("/api/posts/:postId/share-link", authMiddleware, asyncHandler(createShareLink));
+app.get("/api/posts/:postId/share-link", authMiddleware, asyncHandler(readShareLinkPreference));
 const handleError: ErrorRequestHandler = (error, _req, res, _next) => {
   res.sendStatus(error.status ?? 500);
 };
@@ -82,6 +84,27 @@ describe("post share links", () => {
     expect(result.body).toEqual({ ok: true, url: `https://konguvettuvagounder.com/p/${code}` });
   });
 
+  it("returns the saved switch value to the author and hides the switch for restricted posts", async () => {
+    const route = "/api/posts/19/share-link";
+    const authorPost = {
+      ...post, userId: 7, visibility: "PUBLIC", mediaType: "image",
+      mediaUrl: `${process.env.R2_CDN_PUBLIC_URL}/image.jpg`
+    };
+    await request(app).get(route).expect(401);
+    await request(app).get(route).set("Authorization", "Bearer approved").expect(404);
+
+    findByPk.mockResolvedValue(authorPost);
+    query.mockResolvedValueOnce([]);
+    await request(app).get(route).set("Authorization", "Bearer approved")
+      .expect(200, { ok: true, eligible: true, enabled: false });
+    query.mockResolvedValueOnce([{ external_thumbnail_enabled: 1, revoked_at: null }]);
+    await request(app).get(route).set("Authorization", "Bearer approved")
+      .expect(200, { ok: true, eligible: true, enabled: true });
+    findByPk.mockResolvedValue({ ...authorPost, visibility: "CONNECTIONS" });
+    await request(app).get(route).set("Authorization", "Bearer approved")
+      .expect(200, { ok: true, eligible: false, enabled: false });
+  });
+
   it("lets only the original author enable a supported Community thumbnail", async () => {
     const cdnUrl = process.env.R2_CDN_PUBLIC_URL;
     const imagePost = {
@@ -107,12 +130,33 @@ describe("post share links", () => {
     query.mockResolvedValue([{ post_id: post.id, external_thumbnail_enabled: 1 }]);
     findByPk.mockResolvedValueOnce({ ...post, visibility: "PUBLIC", mediaType: "video", thumbnailUrl });
     const preview = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
-    expect(preview.text).toContain(`property="og:image" content="${thumbnailUrl}"`);
+    expect(preview.text).toContain(`property="og:image" content="https://konguvettuvagounder.com/p/${code}/thumbnail.jpg"`);
     expect(preview.text).not.toContain(post.mediaUrl);
     findByPk.mockResolvedValueOnce({ ...post, mediaType: "video", thumbnailUrl });
     const restricted = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
     expect(restricted.text).not.toContain(thumbnailUrl);
     expect(restricted.text).toContain("/assets/images/og-image.jpg");
+  });
+
+  it("serves an opted-in WebP poster as a JPEG and denies the image after opt-out", async () => {
+    const thumbnailUrl = `${process.env.R2_CDN_PUBLIC_URL}/poster.webp`;
+    const image = await sharp({
+      create: { width: 120, height: 120, channels: 3, background: "#175540" }
+    }).webp().toBuffer();
+    query.mockResolvedValueOnce([{ post_id: post.id, external_thumbnail_enabled: 1 }]);
+    findByPk.mockResolvedValueOnce({ ...post, visibility: "PUBLIC", mediaType: "video", thumbnailUrl });
+    const fetchImage = vi.fn().mockResolvedValue(new Response(new Uint8Array(image)));
+    vi.stubGlobal("fetch", fetchImage);
+    try {
+      const result = await request(app).get(`/api/post-links/preview/${code}/thumbnail.jpg`)
+        .expect("Content-Type", /image\/jpeg/).expect(200);
+      expect(fetchImage).toHaveBeenCalledWith(thumbnailUrl, expect.objectContaining({ redirect: "error" }));
+      expect(await sharp(result.body).metadata()).toMatchObject({ format: "jpeg", width: 1200, height: 630 });
+      await request(app).get(`/api/post-links/preview/${code}/thumbnail.jpg`).expect(404);
+      expect(fetchImage).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("resolves an approved viewer's link and requires authentication", async () => {

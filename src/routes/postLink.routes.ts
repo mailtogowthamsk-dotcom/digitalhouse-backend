@@ -4,7 +4,8 @@ import { authMiddleware, type SessionRequest } from "../middlewares/auth.middlew
 import { asyncHandler } from "../middlewares/asyncHandler";
 import { routeApiLimiter } from "../middlewares/rateLimit.middleware";
 import { error, success } from "../utils/response";
-import { assertCanOpenSharedPost, createPostLink, findSharedPost, SHARE_ORIGIN } from "../services/post/shareLink.service";
+import { assertCanOpenSharedPost, createPostLink, findSharedPost, getPostSharePreference, SHARE_ORIGIN } from "../services/post/shareLink.service";
+import { renderShareThumbnail, SHARE_IMAGE_HEIGHT, SHARE_IMAGE_WIDTH } from "../services/post/shareThumbnail.service";
 
 export const postLinkRouter = Router();
 postLinkRouter.use(routeApiLimiter(90));
@@ -38,13 +39,14 @@ const sharePageStyles = `
 `;
 const shareStyleHash = createHash("sha256").update(sharePageStyles).digest("base64");
 
-function sendSharePage(res: Response, code?: string, thumbnail?: string | null) {
+function sendSharePage(res: Response, code?: string, hasThumbnail = false) {
   const title = code ? "View post in Digital House" : "Post unavailable";
   const description = code
     ? "Open the app and sign in with an account that has access to this post."
     : "This link no longer opens a Digital House post.";
-  const image = (thumbnail ?? `${SHARE_ORIGIN}/assets/images/og-image.jpg`)
-    .replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const image = code && hasThumbnail
+    ? `${SHARE_ORIGIN}/p/${code}/thumbnail.jpg`
+    : `${SHARE_ORIGIN}/assets/images/og-image.jpg`;
   // Keep the API's restrictive default policy and allow only these styles and brand images here.
   res.set("Content-Security-Policy", `default-src 'none'; style-src 'sha256-${shareStyleHash}'; img-src ${SHARE_ORIGIN}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
   return res.status(code ? 200 : 404).type("html").send(`<!doctype html>
@@ -59,6 +61,10 @@ ${code ? `<meta property="og:type" content="website">
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="${description}">
 <meta property="og:image" content="${image}">
+<meta property="og:image:secure_url" content="${image}">
+<meta property="og:image:type" content="image/jpeg">
+${hasThumbnail ? `<meta property="og:image:width" content="${SHARE_IMAGE_WIDTH}">
+<meta property="og:image:height" content="${SHARE_IMAGE_HEIGHT}">` : ""}
 <meta property="og:url" content="${SHARE_ORIGIN}/p/${code}">` : ""}
 <style>${sharePageStyles}</style>
 </head>
@@ -76,6 +82,15 @@ ${code ? `<div class="actions">
 </html>`);
 }
 
+export async function readShareLinkPreference(req: SessionRequest, res: Response) {
+  const postId = Number(req.params.postId);
+  if (!Number.isSafeInteger(postId) || postId <= 0 || postId > 0xffffffff) {
+    return error(res, "Invalid post ID.", 400);
+  }
+  res.set("Cache-Control", "private, no-store");
+  return success(res, await getPostSharePreference(req.user!.id, postId));
+}
+
 export async function createShareLink(req: SessionRequest, res: Response) {
   const postId = Number(req.params.postId);
   if (!Number.isSafeInteger(postId) || postId <= 0 || postId > 0xffffffff) {
@@ -88,12 +103,23 @@ export async function createShareLink(req: SessionRequest, res: Response) {
   return success(res, await createPostLink(req.user!.id, postId, externalThumbnail));
 }
 
+postLinkRouter.get("/preview/:code/thumbnail.jpg", asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const { thumbnail } = await findSharedPost(String(req.params.code), true);
+  if (!thumbnail) return res.sendStatus(404);
+  try {
+    return res.type("image/jpeg").send(await renderShareThumbnail(thumbnail));
+  } catch {
+    return res.status(502).send("Preview image unavailable");
+  }
+}));
+
 postLinkRouter.get("/preview/:code", asyncHandler(async (req, res) => {
   const code = String(req.params.code);
   res.set("Cache-Control", "no-store");
   try {
     const { thumbnail } = await findSharedPost(code, true);
-    return sendSharePage(res, code, thumbnail);
+    return sendSharePage(res, code, Boolean(thumbnail));
   } catch (cause) {
     if ((cause as { status?: number }).status !== 404) throw cause;
     return sendSharePage(res);
