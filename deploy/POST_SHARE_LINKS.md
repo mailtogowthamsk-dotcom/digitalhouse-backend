@@ -1,0 +1,38 @@
+# Post share links
+
+The mobile Share menu copies `https://konguvettuvagounder.com/p/<code>`. The website serves generic Digital House preview metadata, while the app resolves the code through its signed-in API. The public response contains branding only. Share links do not grant post access.
+
+## Deploy
+
+1. From the backend, run `npm run db:migrate:status`, then `npm run db:migrate` and `npm run db:migrate:validate` against the intended database. The migration is `20261216120000_post_share_links`.
+2. Build and deploy the API. Set `POST_LINK_ANDROID_SHA256` to the colon-separated SHA-256 fingerprint of the Android app signing certificate. Use a comma-separated list if serving both a signed preview APK and the Play-distributed build. Use the Play **app signing** fingerprint for Play distribution. Set `POST_LINK_APPLE_TEAM_ID` to the Apple team ID for `com.anonymous.digital-house` when distributing iOS.
+3. On the HTTPS website virtual host, proxy the three paths below to the API. Keep the existing static site and its `/assets/images/og-image.jpg` and `/app.html` paths available. Serve the association files as JSON with a 200 response and no redirects. If the website redirects its apex hostname to `www`, exempt these paths on the apex host or update both the app and API to use the same canonical hostname.
+
+   Example Nginx locations when the API listens locally on port 4000:
+
+   ```nginx
+   location ^~ /p/ {
+       proxy_pass http://127.0.0.1:4000/api/post-links/preview/;
+       proxy_set_header X-Forwarded-For $remote_addr;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       proxy_cache off;
+   }
+
+   location = /.well-known/assetlinks.json {
+       proxy_pass http://127.0.0.1:4000/api/post-links/associations/assetlinks.json;
+   }
+
+   location = /.well-known/apple-app-site-association {
+       proxy_pass http://127.0.0.1:4000/api/post-links/associations/apple-app-site-association;
+   }
+   ```
+
+   For Apache, map the same paths with `ProxyPass` in the site virtual host. If the site and API use different servers, use the API upstream reachable from that site. Exclude `/p/*` from CDN HTML caching so moderation and revocation take effect on the next fetch.
+
+4. Build and distribute the mobile app with the new Android intent filter and iOS associated-domains entitlement. These settings require a native build. Expo Go cannot verify the installed app's domain association.
+
+## Smoke test
+
+- Copy the same post from two approved accounts with access. Verify both receive the same short link. Open it in a browser and inspect the returned HTML for generic Open Graph metadata and the short canonical URL.
+- Paste the link into WhatsApp and inspect the preview. Tap it on the signed preview APK and the Play build, with the app foregrounded, closed, and signed out. After sign-in, the link should resolve to the post. A browser should serve the branded page and install option if the app is absent.
+- Check an account in the wrong community, a disconnected viewer of a connections-only post, and a blocked viewer. Test hidden/deleted posts and a revoked link. None should resolve to protected post content. A previously cached WhatsApp card may remain visible.

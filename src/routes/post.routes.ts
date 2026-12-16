@@ -3,6 +3,7 @@ import { authMiddleware } from "../middlewares/auth.middleware";
 import { asyncHandler } from "../middlewares/asyncHandler";
 import { routeApiLimiter } from "../middlewares/rateLimit.middleware";
 import * as PostController from "../controllers/Post.controller";
+import { createShareLink } from "./postLink.routes";
 
 export const postRouter = Router();
 
@@ -40,6 +41,7 @@ postRouter.delete(
   asyncHandler(PostController.deleteComment)
 );
 postRouter.post("/:postId/share", authMiddleware, asyncHandler(PostController.sharePost));
+postRouter.post("/:postId/share-link", authMiddleware, asyncHandler(createShareLink));
 postRouter.post("/:postId/repost", authMiddleware, asyncHandler(PostController.repostPost));
 postRouter.delete("/:postId/repost", authMiddleware, asyncHandler(PostController.undoRepost));
 postRouter.post("/:postId/report", authMiddleware, asyncHandler(PostController.reportPost));
