@@ -77,6 +77,38 @@ describe("post share links", () => {
     expect(result.text).not.toContain("/post/19");
   });
 
+  it("keeps the post code in the Android intent and falls back to the Play listing", async () => {
+    const playStore = "https://play.google.com/store/apps/details?id=com.thisisgowtham.digitalhouse&pcampaignid=web_share";
+    const result = await request(app).get(`/api/post-links/preview/${code}`)
+      .set("User-Agent", "Mozilla/5.0 (Linux; Android 15)").expect(200);
+    expect(result.text).toContain(
+      `intent://p/${code}#Intent;scheme=digitalhouse;package=com.thisisgowtham.digitalhouse;S.browser_fallback_url=${encodeURIComponent(playStore)};end`
+    );
+    expect(result.text).toContain(playStore.replace("&", "&amp;"));
+    expect(result.headers.vary).toContain("User-Agent");
+  });
+
+  it("uses the configured iOS listing only for Apple devices", async () => {
+    const storeUrl = "https://apps.apple.com/in/app/digital-house/id123456789";
+    vi.stubEnv("POST_LINK_IOS_APP_STORE_URL", storeUrl);
+    try {
+      const result = await request(app).get(`/api/post-links/preview/${code}`)
+        .set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)").expect(200);
+      expect(result.text).toContain(`digitalhouse://p/${code}`);
+      expect(result.text).toContain(storeUrl);
+      expect(result.text).toContain('openApp.addEventListener("click"');
+      const script = result.text.match(/<script>([\s\S]+)<\/script>/)?.[1] ?? "";
+      expect(result.headers["content-security-policy"]).toContain(
+        `'sha256-${createHash("sha256").update(script).digest("base64")}'`
+      );
+      const desktop = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
+      expect(desktop.text).toContain("/app.html");
+      expect(desktop.text).not.toContain(storeUrl);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("returns the existing share URL after checking access", async () => {
     const result = await request(app).post("/api/posts/19/share-link")
       .set("Authorization", "Bearer approved").expect(200);

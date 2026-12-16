@@ -38,8 +38,29 @@ const sharePageStyles = `
   .button:focus-visible { outline: 3px solid #23785d; outline-offset: 3px; }
 `;
 const shareStyleHash = createHash("sha256").update(sharePageStyles).digest("base64");
+const playStoreUrl = "https://play.google.com/store/apps/details?id=com.thisisgowtham.digitalhouse&pcampaignid=web_share";
+const iosStoreFallbackScript = `
+  const openApp = document.getElementById("open-app");
+  const getApp = document.getElementById("get-app");
+  openApp.addEventListener("click", () => {
+    const controller = new AbortController();
+    const stop = () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+    const timer = window.setTimeout(() => {
+      stop();
+      if (document.visibilityState === "visible") window.location.assign(getApp.href);
+    }, 1800);
+    window.addEventListener("pagehide", stop, { once: true, signal: controller.signal });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stop();
+    }, { signal: controller.signal });
+  });
+`;
+const iosScriptHash = createHash("sha256").update(iosStoreFallbackScript).digest("base64");
 
-function sendSharePage(res: Response, code?: string, hasThumbnail = false) {
+function sendSharePage(res: Response, code?: string, hasThumbnail = false, userAgent = "") {
   const title = code ? "View post in Digital House" : "Post unavailable";
   const description = code
     ? "Open the app and sign in with an account that has access to this post."
@@ -47,8 +68,21 @@ function sendSharePage(res: Response, code?: string, hasThumbnail = false) {
   const image = code && hasThumbnail
     ? `${SHARE_ORIGIN}/p/${code}/thumbnail.jpg`
     : `${SHARE_ORIGIN}/assets/images/og-image.jpg`;
+  const isAndroid = /Android/i.test(userAgent);
+  const isIOS = /iPhone|iPad|iPod/i.test(userAgent);
+  const configuredAppStore = process.env.POST_LINK_IOS_APP_STORE_URL?.trim() ?? "";
+  const appStoreUrl = /^https:\/\/apps\.apple\.com\/(?:[a-z]{2}\/)?app\/(?:[a-z0-9-]+\/)?id\d+$/i.test(configuredAppStore)
+    ? configuredAppStore
+    : null;
+  const storeUrl = isAndroid ? playStoreUrl : (isIOS ? appStoreUrl : null);
+  const getAppUrl = (storeUrl ?? `${SHARE_ORIGIN}/app.html`).replace(/&/g, "&amp;");
+  const appUrl = isAndroid
+    ? `intent://p/${code}#Intent;scheme=digitalhouse;package=com.thisisgowtham.digitalhouse;S.browser_fallback_url=${encodeURIComponent(playStoreUrl)};end`
+    : `digitalhouse://p/${code}`;
+  const useIOSFallback = Boolean(code && isIOS && appStoreUrl);
   // Keep the API's restrictive default policy and allow only these styles and brand images here.
-  res.set("Content-Security-Policy", `default-src 'none'; style-src 'sha256-${shareStyleHash}'; img-src ${SHARE_ORIGIN}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
+  res.vary("User-Agent");
+  res.set("Content-Security-Policy", `default-src 'none'; style-src 'sha256-${shareStyleHash}'; img-src ${SHARE_ORIGIN}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'${useIOSFallback ? `; script-src 'sha256-${iosScriptHash}'` : ""}`);
   return res.status(code ? 200 : 404).type("html").send(`<!doctype html>
 <html lang="en">
 <head>
@@ -74,10 +108,11 @@ ${hasThumbnail ? `<meta property="og:image:width" content="${SHARE_IMAGE_WIDTH}"
 <h1 id="page-title">${title}</h1>
 <p>${description}</p>
 ${code ? `<div class="actions">
-<a class="button primary" href="digitalhouse://p/${code}">Open in Digital House</a>
-<a class="button" href="${SHARE_ORIGIN}/app.html">Get the app</a>
+<a id="open-app" class="button primary" href="${appUrl}">Open in Digital House</a>
+<a id="get-app" class="button" href="${getAppUrl}">Get the app</a>
 </div>` : ""}
 </main>
+${useIOSFallback ? `<script>${iosStoreFallbackScript}</script>` : ""}
 </body>
 </html>`);
 }
@@ -119,7 +154,7 @@ postLinkRouter.get("/preview/:code", asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
     const { thumbnail } = await findSharedPost(code, true);
-    return sendSharePage(res, code, Boolean(thumbnail));
+    return sendSharePage(res, code, Boolean(thumbnail), req.get("User-Agent"));
   } catch (cause) {
     if ((cause as { status?: number }).status !== 404) throw cause;
     return sendSharePage(res);
