@@ -38,11 +38,13 @@ const sharePageStyles = `
 `;
 const shareStyleHash = createHash("sha256").update(sharePageStyles).digest("base64");
 
-function sendSharePage(res: Response, code?: string) {
+function sendSharePage(res: Response, code?: string, thumbnail?: string | null) {
   const title = code ? "View post in Digital House" : "Post unavailable";
   const description = code
     ? "Open the app and sign in with an account that has access to this post."
     : "This link no longer opens a Digital House post.";
+  const image = (thumbnail ?? `${SHARE_ORIGIN}/assets/images/og-image.jpg`)
+    .replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   // Keep the API's restrictive default policy and allow only these styles and brand images here.
   res.set("Content-Security-Policy", `default-src 'none'; style-src 'sha256-${shareStyleHash}'; img-src ${SHARE_ORIGIN}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`);
   return res.status(code ? 200 : 404).type("html").send(`<!doctype html>
@@ -56,7 +58,7 @@ function sendSharePage(res: Response, code?: string) {
 ${code ? `<meta property="og:type" content="website">
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="${description}">
-<meta property="og:image" content="${SHARE_ORIGIN}/assets/images/og-image.jpg">
+<meta property="og:image" content="${image}">
 <meta property="og:url" content="${SHARE_ORIGIN}/p/${code}">` : ""}
 <style>${sharePageStyles}</style>
 </head>
@@ -79,21 +81,24 @@ export async function createShareLink(req: SessionRequest, res: Response) {
   if (!Number.isSafeInteger(postId) || postId <= 0 || postId > 0xffffffff) {
     return error(res, "Invalid post ID.", 400);
   }
-  return success(res, await createPostLink(req.user!.id, postId));
+  const externalThumbnail: unknown = req.body?.externalThumbnail;
+  if (externalThumbnail !== undefined && typeof externalThumbnail !== "boolean") {
+    return error(res, "Invalid thumbnail setting.", 400);
+  }
+  return success(res, await createPostLink(req.user!.id, postId, externalThumbnail));
 }
 
 postLinkRouter.get("/preview/:code", asyncHandler(async (req, res) => {
   const code = String(req.params.code);
   res.set("Cache-Control", "no-store");
   try {
-    await findSharedPost(code);
+    const { thumbnail } = await findSharedPost(code, true);
+    return sendSharePage(res, code, thumbnail);
   } catch (cause) {
     if ((cause as { status?: number }).status !== 404) throw cause;
     return sendSharePage(res);
   }
 
-  // The public response contains branding only, regardless of post audience.
-  return sendSharePage(res, code);
 }));
 
 postLinkRouter.get("/associations/assetlinks.json", (_req, res) => {
@@ -126,7 +131,7 @@ postLinkRouter.get("/associations/apple-app-site-association", (_req, res) => {
 
 postLinkRouter.get("/:code", authMiddleware, asyncHandler(async (req: SessionRequest, res) => {
   res.set("Cache-Control", "private, no-store");
-  const post = await findSharedPost(String(req.params.code));
+  const { post } = await findSharedPost(String(req.params.code));
   await assertCanOpenSharedPost(post, req.user!.id);
   return success(res, { postId: post.id });
 }));

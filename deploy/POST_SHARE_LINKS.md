@@ -1,10 +1,10 @@
 # Post share links
 
-The mobile Share menu copies `https://konguvettuvagounder.com/p/<code>`. The website serves generic Digital House preview metadata, while the app resolves the code through its signed-in API. The public response contains branding only. Share links do not grant post access.
+The mobile Share menu copies `https://konguvettuvagounder.com/p/<code>`. The website serves a Digital House preview by default. The original author can select **Copy with public thumbnail** for a Community post with a supported CDN image or video poster. **Copy with Digital House preview** disables the thumbnail for the same link. Connections-only posts always use branding. Share links do not grant post access, and messaging apps may retain previously fetched previews.
 
 ## Deploy
 
-1. From the backend, run `npm run db:migrate:status`, then `npm run db:migrate` and `npm run db:migrate:validate` against the intended database. The migration is `20261216120000_post_share_links`.
+1. From the backend, run `npm run db:migrate:status`, then `npm run db:migrate` and `npm run db:migrate:validate` against the intended database. The migrations are `20261216120000_post_share_links` and `20261216130000_post_share_thumbnail`. Run both before deploying the updated API.
 2. Build and deploy the API. Set `POST_LINK_ANDROID_SHA256` to the colon-separated SHA-256 fingerprint of the Android app signing certificate. Use a comma-separated list if serving both a signed preview APK and the Play-distributed build. Use the Play **app signing** fingerprint for Play distribution. Set `POST_LINK_APPLE_TEAM_ID` to the Apple team ID for `com.anonymous.digital-house` when distributing iOS.
 3. On the HTTPS website virtual host, proxy the three paths below to the API. Keep the existing static site and its `/assets/images/og-image.jpg` and `/app.html` paths available. Serve the association files as JSON with a 200 response and no redirects. If the website redirects its apex hostname to `www`, exempt these paths on the apex host or update both the app and API to use the same canonical hostname.
 

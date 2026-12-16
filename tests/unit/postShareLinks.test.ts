@@ -13,6 +13,7 @@ vi.mock("../../src/config/db", () => ({ sequelize: { query } }));
 vi.mock("../../src/models", () => ({ Post: { findByPk } }));
 vi.mock("../../src/services/post/access", () => ({ ensureCommunityVisible: ensureVisible }));
 vi.mock("../../src/services/MatrimonySafety.service", () => ({ getBlockedUserIds: blockedUsers }));
+vi.mock("../../src/utils/r2Client", () => ({ toClientPublicMediaUrl: (url?: string) => url ?? null }));
 vi.mock("../../src/middlewares/rateLimit.middleware", () => ({
   routeApiLimiter: () => (_req: unknown, _res: unknown, next: () => void) => next()
 }));
@@ -40,6 +41,7 @@ const post = {
 };
 
 const app = express();
+app.use(express.json());
 app.use("/api/post-links", postLinkRouter);
 app.post("/api/posts/:postId/share-link", authMiddleware, asyncHandler(createShareLink));
 const handleError: ErrorRequestHandler = (error, _req, res, _next) => {
@@ -78,6 +80,39 @@ describe("post share links", () => {
       .set("Authorization", "Bearer approved").expect(200);
     expect(ensureVisible).toHaveBeenCalledWith(post, 7);
     expect(result.body).toEqual({ ok: true, url: `https://konguvettuvagounder.com/p/${code}` });
+  });
+
+  it("lets only the original author enable a supported Community thumbnail", async () => {
+    const cdnUrl = process.env.R2_CDN_PUBLIC_URL;
+    const imagePost = {
+      ...post, visibility: "PUBLIC", mediaType: "image", mediaUrl: `${cdnUrl}/image.jpg`
+    };
+    findByPk.mockResolvedValueOnce(imagePost);
+    await request(app).post("/api/posts/19/share-link").set("Authorization", "Bearer approved")
+      .send({ externalThumbnail: true }).expect(403);
+    findByPk.mockResolvedValueOnce({ ...imagePost, userId: 7 });
+    await request(app).post("/api/posts/19/share-link").set("Authorization", "Bearer approved")
+      .send({ externalThumbnail: true }).expect(200);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("SET external_thumbnail_enabled"),
+      { replacements: { postId: 19, enabled: 1 } });
+    findByPk.mockResolvedValueOnce({ ...imagePost, userId: 7 });
+    await request(app).post("/api/posts/19/share-link").set("Authorization", "Bearer approved")
+      .send({ externalThumbnail: false }).expect(200);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("SET external_thumbnail_enabled"),
+      { replacements: { postId: 19, enabled: 0 } });
+  });
+
+  it("uses an opted-in video poster and falls back when the audience becomes restricted", async () => {
+    const thumbnailUrl = `${process.env.R2_CDN_PUBLIC_URL}/poster.jpg`;
+    query.mockResolvedValue([{ post_id: post.id, external_thumbnail_enabled: 1 }]);
+    findByPk.mockResolvedValueOnce({ ...post, visibility: "PUBLIC", mediaType: "video", thumbnailUrl });
+    const preview = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
+    expect(preview.text).toContain(`property="og:image" content="${thumbnailUrl}"`);
+    expect(preview.text).not.toContain(post.mediaUrl);
+    findByPk.mockResolvedValueOnce({ ...post, mediaType: "video", thumbnailUrl });
+    const restricted = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
+    expect(restricted.text).not.toContain(thumbnailUrl);
+    expect(restricted.text).toContain("/assets/images/og-image.jpg");
   });
 
   it("resolves an approved viewer's link and requires authentication", async () => {
