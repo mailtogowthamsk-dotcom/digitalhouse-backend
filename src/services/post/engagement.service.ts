@@ -1,4 +1,4 @@
-import { Op } from "sequelize";
+import { Op, type Order } from "sequelize";
 import { sequelize } from "../../config/db";
 import { User, Post, PostLike, Comment, SavedPost } from "../../models";
 import { toPublicUrlIfR2 } from "../../utils/r2Client";
@@ -147,11 +147,18 @@ export async function getComments(
 
   const offset = (page - 1) * limit;
   const topLevelWhere = { postId, parentId: { [Op.is]: null } };
+  const order: Order = [["createdAt", "DESC"], ["id", "DESC"]];
+  if (sort === "top") {
+    order.unshift([
+      sequelize.literal("(SELECT COUNT(*) FROM comments AS replies WHERE replies.postId = `Comment`.`postId` AND replies.parentId = `Comment`.`id`)"),
+      "DESC"
+    ]);
+  }
 
   const { count, rows: topLevel } = await Comment.findAndCountAll({
     where: topLevelWhere,
     include: [{ association: "User", attributes: ["id", "fullName", "profilePhoto", "status"], required: true }],
-    order: sort === "top" ? [["createdAt", "DESC"]] : [["createdAt", "DESC"]],
+    order,
     limit,
     offset
   });
@@ -191,10 +198,6 @@ export async function getComments(
       };
     })
   );
-
-  if (sort === "top") {
-    items.sort((a, b) => b.reply_count - a.reply_count || b.created_at.localeCompare(a.created_at));
-  }
 
   return { items, page, limit, total: count };
 }
@@ -342,7 +345,8 @@ export async function getPostLikes(
     ],
     order: [
       [sequelize.literal(`CASE WHEN \`PostLike\`.\`userId\` = ${safeUserId} THEN 0 ELSE 1 END`), "ASC"],
-      ["createdAt", "DESC"]
+      ["createdAt", "DESC"],
+      ["userId", "DESC"]
     ],
     limit,
     offset,

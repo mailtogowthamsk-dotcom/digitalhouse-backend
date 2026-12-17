@@ -66,7 +66,7 @@ describe("post share links", () => {
     expect(result.text).toContain(`https://konguvettuvagounder.com/p/${code}`);
     expect(result.text).toContain(`digitalhouse://p/${code}`);
     expect(result.text).toContain("/assets/images/app/app-logo.png");
-    expect(result.text).toContain("/app.html");
+    expect(result.text).toContain("https://play.google.com/store/apps/details?id=com.thisisgowtham.digitalhouse");
     const styles = result.text.match(/<style>([\s\S]+)<\/style>/)?.[1] ?? "";
     expect(styles).toContain(".primary");
     expect(result.headers["content-security-policy"]).toContain(
@@ -102,7 +102,7 @@ describe("post share links", () => {
         `'sha256-${createHash("sha256").update(script).digest("base64")}'`
       );
       const desktop = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
-      expect(desktop.text).toContain("/app.html");
+      expect(desktop.text).toContain("https://play.google.com/store/apps/details?id=com.thisisgowtham.digitalhouse");
       expect(desktop.text).not.toContain(storeUrl);
     } finally {
       vi.unstubAllEnvs();

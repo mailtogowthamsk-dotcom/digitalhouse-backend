@@ -74,8 +74,8 @@ function sendSharePage(res: Response, code?: string, hasThumbnail = false, userA
   const appStoreUrl = /^https:\/\/apps\.apple\.com\/(?:[a-z]{2}\/)?app\/(?:[a-z0-9-]+\/)?id\d+$/i.test(configuredAppStore)
     ? configuredAppStore
     : null;
-  const storeUrl = isAndroid ? playStoreUrl : (isIOS ? appStoreUrl : null);
-  const getAppUrl = (storeUrl ?? `${SHARE_ORIGIN}/app.html`).replace(/&/g, "&amp;");
+  const storeUrl = isIOS && appStoreUrl ? appStoreUrl : playStoreUrl;
+  const getAppUrl = storeUrl.replace(/&/g, "&amp;");
   const appUrl = isAndroid
     ? `intent://p/${code}#Intent;scheme=digitalhouse;package=com.thisisgowtham.digitalhouse;S.browser_fallback_url=${encodeURIComponent(playStoreUrl)};end`
     : `digitalhouse://p/${code}`;
