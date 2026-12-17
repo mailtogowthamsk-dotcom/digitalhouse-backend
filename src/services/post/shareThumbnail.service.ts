@@ -118,14 +118,25 @@ async function createImage(media: SharePreviewMedia): Promise<Buffer> {
   return jpeg.length <= 300_000 ? jpeg : image.jpeg({ quality: 68 }).toBuffer();
 }
 
-async function getOrCreateImage(version: string, media: SharePreviewMedia): Promise<Buffer> {
+type ThumbnailEvent = "memory" | "redis" | "r2" | "miss" | "in-flight" | "redis-read" | "r2-read";
+
+async function getOrCreateImage(version: string, media: SharePreviewMedia, observe?: (event: ThumbnailEvent) => void): Promise<Buffer> {
   const redis = getRedis();
   const key = redisKey(["social-image", version]);
   const r2Key = process.env.POST_LINK_PRIVATE_R2_CACHE === "true"
     ? `digital-house/private/social-previews/${version}.jpg`
     : null;
-  const shared = redis?.status === "ready" ? await redis.getBuffer(key).catch(() => null) : null;
-  const stored = shared ?? (r2Key ? await getR2ObjectBuffer(r2Key, 600_000).catch(() => null) : null);
+  const shared = redis?.status === "ready" ? await redis.getBuffer(key).catch(() => {
+    observe?.("redis-read");
+    return null;
+  }) : null;
+  const stored = shared ?? (r2Key ? await getR2ObjectBuffer(r2Key, 600_000).catch((cause: unknown) => {
+    if ((cause as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode !== 404) {
+      observe?.("r2-read");
+    }
+    return null;
+  }) : null);
+  observe?.(shared ? "redis" : stored ? "r2" : "miss");
   const image = stored ?? await createImage(media);
   if (!shared && redis?.status === "ready") {
     void redis.set(key, image, "EX", CACHE_SECONDS).catch(() => {});
@@ -138,15 +149,21 @@ async function getOrCreateImage(version: string, media: SharePreviewMedia): Prom
   return image;
 }
 
-export async function renderShareThumbnail(media: SharePreviewMedia): Promise<Buffer> {
+export async function renderShareThumbnail(media: SharePreviewMedia, observe?: (event: ThumbnailEvent) => void): Promise<Buffer> {
   const version = shareImageVersion(media);
   const stored = cache.get(version);
-  if (stored && stored.expiresAt > Date.now()) return stored.image;
+  if (stored && stored.expiresAt > Date.now()) {
+    observe?.("memory");
+    return stored.image;
+  }
   cache.delete(version);
   const running = pending.get(version);
-  if (running) return running;
+  if (running) {
+    observe?.("in-flight");
+    return running;
+  }
   if (pending.size >= MAX_CONCURRENT_RENDERS) throw new Error("Preview renderer is busy");
-  const work = getOrCreateImage(version, media).finally(() => pending.delete(version));
+  const work = getOrCreateImage(version, media, observe).finally(() => pending.delete(version));
   pending.set(version, work);
   return work;
 }

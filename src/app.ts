@@ -18,6 +18,7 @@ import { registerAdvertisementPaymentHandlers } from "./services/advertisement/A
 registerAdvertisementPaymentHandlers();
 import { getDbPoolSnapshot, DB_POOL_CONFIG } from "./config/db";
 import { getPoolDebugCounters } from "./config/dbPoolMonitor";
+import { noteSharePreviewFailure, sharePreviewDebug } from "./middlewares/sharePreviewDebug.middleware";
 
 export const app = express();
 
@@ -125,12 +126,13 @@ function registerApiMounts(application: Express, mount: string) {
     res.status(200).json(body);
   });
 
-  application.use(mount, (req, res, next) => {
+  application.use(mount, sharePreviewDebug, (req, res, next) => {
     if (req.method === "OPTIONS") return next();
     if (req.path === "/health" || req.path === "/landing" || req.path.startsWith("/landing/")) {
       return next();
     }
     if (!dbReady) {
+      noteSharePreviewFailure(res, "database");
       return res.status(503).json({
         ok: false,
         message: dbFailed

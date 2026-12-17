@@ -45,3 +45,25 @@ For an API that already serves post links, build and reload the backend using th
 - Use Meta Sharing Debugger to inspect the deployed canonical URL, then paste a newly copied link into WhatsApp on available clients. Verify the published card visually. Crawler-style HTTP checks verify the response from your network but cannot confirm what the platform received or cached.
 - Paste the link into WhatsApp and inspect the preview. Tap it on the signed preview APK and the Play build, with the app foregrounded, closed, and signed out. After sign-in, the link should resolve to the post. Test **Open in Digital House** with and without the app in Android Chrome. If a browser does not handle Android intents, **Get the app** links directly to Google Play. On iOS, test the configured store link and the app handoff in Safari.
 - Check an account in the wrong community, a disconnected viewer of a connections-only post, and a blocked viewer. Test hidden/deleted posts and a revoked link. None should resolve to protected post content. A previously cached WhatsApp card may remain visible.
+
+## Trace an intermittent WhatsApp preview
+
+Set `SHARE_PREVIEW_DEBUG=true` in the backend environment and deploy or reload the API using the production process configuration. The logger runs before the database readiness gate and request rate limits. It records page and image requests separately, with UTC time, request ID, available Cloudflare Ray ID, HTTP status, elapsed time, cache source and visibility result. It keeps only recognized preview query parameters and client identifiers. It omits IP addresses, raw query strings, cookies, tokens, post text, and raw error messages. A chunked response can legitimately have no Content-Length.
+
+On the production host, start both monitors before pasting the link into the WhatsApp composer. Replace the code and the access-log path if needed.
+
+```sh
+code=mSLRjDKdhMeiF-X3
+pm2 logs digitalhouse-api --lines 0 --raw | grep --line-buffered -F '[share-preview]' | grep --line-buffered -F "/p/$code"
+```
+
+```sh
+code=mSLRjDKdhMeiF-X3
+sudo tail -n 0 -F /var/log/nginx/access.log | grep --line-buffered -F "/p/$code"
+```
+
+Record the paste time in UTC and whether the card appeared. Compare a known Instagram link in the same composer, then compare a freshly shared public post and a previously shared one. Check **Settings → Privacy → Advanced → Disable link previews** on the phone. Sending the message is unnecessary to inspect the composer card.
+
+In Cloudflare Security Events and HTTP request logs where available, use the same UTC window, host and exact page or thumbnail path. Match on Ray ID when available. A cache hit can return from Cloudflare without reaching Nginx or Express. The absence of an Express event alone cannot establish a block or a cache hit. For each request that reaches the origin, compare proxy status with application status, content type, duration, thumbnail result and cache source. A database stage failure on the page request and a renderer failure on the image request are separate signals. Correlate scheduler errors by timestamp only after verifying a matching API database error.
+
+Record the result on Android, iOS and Web where available for single-image, multi-image, video, mixed-media and text posts, plus fresh, previously shared, edited, preview-disabled and deleted or private posts. Turn `SHARE_PREVIEW_DEBUG` off and reload the API when the trace is complete.

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { authMiddleware, type SessionRequest } from "../middlewares/auth.middleware";
 import { asyncHandler } from "../middlewares/asyncHandler";
 import { routeApiLimiter } from "../middlewares/rateLimit.middleware";
+import { noteSharePreviewFailure, updateSharePreviewTrace } from "../middlewares/sharePreviewDebug.middleware";
 import { error, success } from "../utils/response";
 import { assertCanOpenSharedPost, createPostLink, findSharedPost, getPostSharePreference, SHARE_ORIGIN } from "../services/post/shareLink.service";
 import {
@@ -72,7 +73,13 @@ function sendSharePage(res: Response, code?: string, userAgent = "", preview?: {
   const description = code
     ? "Open the app and sign in with an account that has access to this post."
     : "This link no longer opens a Digital House post.";
-  const previewTitle = escapePreviewText(previewExcerpt(preview?.title ?? "", 100) || title);
+  const storedTitle = previewExcerpt(preview?.title ?? "", 100);
+  const captionTitle = previewExcerpt(preview?.description ?? "", 100);
+  const mediaTitle = preview?.media.kind === "image" ? "Photo in Digital House"
+    : preview?.media.kind === "video" ? "Video in Digital House" : title;
+  const previewTitle = escapePreviewText(
+    storedTitle && !/^post$/i.test(storedTitle) ? storedTitle : captionTitle || mediaTitle
+  );
   const previewDescription = escapePreviewText(previewExcerpt(preview?.description ?? "", 175) || description);
   const canonical = `${SHARE_ORIGIN}/p/${code}`;
   const image = preview
@@ -159,13 +166,37 @@ export async function createShareLink(req: SessionRequest, res: Response) {
   return success(res, await createPostLink(req.user!.id, postId, externalThumbnail));
 }
 
+async function readPreview(code: string, res: Response) {
+  try {
+    const preview = await findSharedPost(code, true);
+    updateSharePreviewTrace(res, {
+      visibility: preview.post.visibility === "PUBLIC" ? "public" : "restricted",
+      previewEnabled: preview.previewEnabled,
+      thumbnailAvailable: Boolean(preview.thumbnail)
+    });
+    return preview;
+  } catch (cause) {
+    if ((cause as { status?: number }).status !== 404) {
+      noteSharePreviewFailure(res, "database", cause);
+      throw cause;
+    }
+    updateSharePreviewTrace(res, { visibility: "unavailable", thumbnailAvailable: false });
+    return null;
+  }
+}
+
 postLinkRouter.get("/preview/:code/thumbnail.jpg", asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
-  const { thumbnail } = await findSharedPost(String(req.params.code), true);
+  const thumbnail = (await readPreview(String(req.params.code), res))?.thumbnail;
   if (!thumbnail) return res.sendStatus(404);
   try {
-    return res.type("image/jpeg").send(await renderShareThumbnail(thumbnail));
-  } catch {
+    const image = await renderShareThumbnail(thumbnail, res.locals.sharePreviewTrace ? (event) => {
+      if (event === "redis-read" || event === "r2-read") noteSharePreviewFailure(res, event);
+      else updateSharePreviewTrace(res, { cache: event });
+    } : undefined);
+    return res.type("image/jpeg").send(image);
+  } catch (cause) {
+    noteSharePreviewFailure(res, "renderer", cause);
     return res.status(502).send("Preview image unavailable");
   }
 }));
@@ -173,16 +204,12 @@ postLinkRouter.get("/preview/:code/thumbnail.jpg", asyncHandler(async (req, res)
 postLinkRouter.get("/preview/:code", asyncHandler(async (req, res) => {
   const code = String(req.params.code);
   res.set("Cache-Control", "no-store");
-  try {
-    const { post, thumbnail } = await findSharedPost(code, true);
-    return sendSharePage(res, code, req.get("User-Agent"), thumbnail
-      ? { media: thumbnail, title: post.title, description: post.description }
-      : undefined);
-  } catch (cause) {
-    if ((cause as { status?: number }).status !== 404) throw cause;
-    return sendSharePage(res);
-  }
-
+  const preview = await readPreview(code, res);
+  if (!preview) return sendSharePage(res);
+  const { post, thumbnail } = preview;
+  return sendSharePage(res, code, req.get("User-Agent"), thumbnail
+    ? { media: thumbnail, title: post.title, description: post.description }
+    : undefined);
 }));
 
 postLinkRouter.get("/associations/assetlinks.json", (_req, res) => {

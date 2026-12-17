@@ -33,6 +33,7 @@ vi.mock("../../src/services/post/shareThumbnail.service", async (importOriginal)
 
 import { authMiddleware } from "../../src/middlewares/auth.middleware";
 import { asyncHandler } from "../../src/middlewares/asyncHandler";
+import { sharePreviewDebug } from "../../src/middlewares/sharePreviewDebug.middleware";
 import { createShareLink, postLinkRouter, readShareLinkPreference } from "../../src/routes/postLink.routes";
 
 const code = "A7bn2K_xR9sD6Bzq";
@@ -48,6 +49,7 @@ const post = {
 
 const app = express();
 app.use(express.json());
+app.use("/api", sharePreviewDebug);
 app.use("/api/post-links", postLinkRouter);
 app.post("/api/posts/:postId/share-link", authMiddleware, asyncHandler(createShareLink));
 app.get("/api/posts/:postId/share-link", authMiddleware, asyncHandler(readShareLinkPreference));
@@ -65,6 +67,43 @@ beforeEach(() => {
 });
 
 describe("post share links", () => {
+  it("traces public preview requests only when enabled and omits arbitrary request data", async () => {
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    const path = `/api/post-links/preview/${code}`;
+    try {
+      vi.stubEnv("SHARE_PREVIEW_DEBUG", "false");
+      await request(app).get(path).expect(200);
+      expect(log).not.toHaveBeenCalled();
+      vi.stubEnv("SHARE_PREVIEW_DEBUG", "true");
+      const result = await request(app).get(`${path}?preview=2&token=secret`)
+        .set("User-Agent", "WhatsApp/2.26.1.1 N private-user-data")
+        .set("CF-Ray", "1234567890abcdef-MAA")
+        .set("Cookie", "session=secret")
+        .expect(200);
+      expect(log).toHaveBeenCalledTimes(1);
+      const record = log.mock.calls[0][1];
+      expect(JSON.parse(record)).toMatchObject({
+        requestId: result.headers["x-request-id"], rayId: "1234567890abcdef-MAA",
+        url: `/p/${code}?preview=2`, userAgent: "WhatsApp/2.26.1.1 N",
+        status: 200, visibility: "restricted", thumbnailAvailable: false
+      });
+      expect(record).not.toMatch(/secret|private-user-data|private caption/);
+      query.mockRejectedValueOnce(new Error("credential in DB error"));
+      await request(app).get(path).expect(500);
+      expect(JSON.parse(log.mock.calls[1][1])).toMatchObject({ failures: ["database"], status: 500 });
+      expect(log.mock.calls[1][1]).not.toContain("credential");
+    } finally {
+      log.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("uses an escaped caption for a generic public title", async () => {
+    query.mockResolvedValue([{ post_id: post.id, external_thumbnail_enabled: 1 }]);
+    findByPk.mockResolvedValue({ ...post, visibility: "PUBLIC", title: "Post", description: "தமிழ் & English" });
+    const result = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
+    expect(result.text).toContain('<meta property="og:title" content="தமிழ் &amp; English">');
+  });
   it("serves a generic preview at the short URL without exposing post details", async () => {
     const result = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
     expect(result.headers["cache-control"]).toBe("no-store");

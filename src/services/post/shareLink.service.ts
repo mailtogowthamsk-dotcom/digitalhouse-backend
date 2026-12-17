@@ -137,5 +137,5 @@ export async function findSharedPost(code: string, includeThumbnail = false) {
   });
   if (!post) throw unavailable();
   assertShareable(post);
-  return { post, thumbnail: showThumbnail ? publicThumbnail(post) : null };
+  return { post, previewEnabled: showThumbnail, thumbnail: showThumbnail ? publicThumbnail(post) : null };
 }
