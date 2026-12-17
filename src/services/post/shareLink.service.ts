@@ -7,11 +7,10 @@ import { getBlockedUserIds } from "../MatrimonySafety.service";
 import { ensureCommunityVisible } from "./access";
 import { resolveCanonicalPost } from "./canonicalPost";
 import { toClientPublicMediaUrl } from "../../utils/r2Client";
+import { warmShareThumbnail, type SharePreviewMedia } from "./shareThumbnail.service";
 
 export const SHARE_ORIGIN = "https://konguvettuvagounder.com";
 export const SHARE_CODE = /^[A-Za-z0-9_-]{16}$/;
-// Give image previews a fresh URL without changing the post's deep-link code.
-export const SHARE_PREVIEW_VERSION = "2";
 
 function unavailable() {
   return Object.assign(new Error("This post link is unavailable."), { status: 404 });
@@ -29,23 +28,34 @@ export async function assertCanOpenSharedPost(post: Post, userId: number) {
   if ((await getBlockedUserIds(userId)).has(post.userId)) throw unavailable();
 }
 
-function publicThumbnail(post: Post): string | null {
+function publicThumbnail(post: Post): SharePreviewMedia | null {
   if (post.visibility !== "PUBLIC") return null;
   const cdn = process.env.R2_CDN_PUBLIC_URL?.replace(/\/$/, "");
-  if (!cdn?.startsWith("https://")) return null;
 
   const attachments = Array.isArray(post.mediaAttachments) ? post.mediaAttachments : [];
   const candidates = [
-    ...attachments.map((attachment) => attachment.mediaType === "image" ? attachment.url : attachment.thumbnailUrl),
-    post.mediaType === "image" ? post.mediaUrl : post.thumbnailUrl
+    ...attachments.map((attachment) => ({
+      kind: attachment.mediaType,
+      source: attachment.mediaType === "image" ? attachment.url : attachment.thumbnailUrl,
+      video: attachment.url
+    })),
+    { kind: post.mediaType, source: post.mediaType === "image" ? post.mediaUrl : post.thumbnailUrl, video: post.mediaUrl }
   ];
   for (const candidate of candidates) {
-    const url = toClientPublicMediaUrl(candidate);
-    if (!url?.startsWith(`${cdn}/`)) continue;
-    if (/[?#]/.test(url) || !/\.(?:jpe?g|png|webp)$/i.test(url)) continue;
-    return url;
+    if (!cdn?.startsWith("https://") || (candidate.kind !== "image" && candidate.kind !== "video")) continue;
+    const url = toClientPublicMediaUrl(candidate.source);
+    if (url?.startsWith(`${cdn}/`) && !/[?#]/.test(url) && /\.(?:jpe?g|png|webp)$/i.test(url)) {
+      return { kind: candidate.kind, source: url };
+    }
+    if (candidate.kind === "video") {
+      const video = toClientPublicMediaUrl(candidate.video);
+      if (video?.startsWith(`${cdn}/`) && !/[?#]/.test(video) && /\.mp4$/i.test(video)) {
+        return { kind: "video", source: video, extractFrame: true };
+      }
+    }
   }
-  return null;
+  const excerpt = post.description?.trim() || post.title?.trim();
+  return excerpt ? { kind: "text", excerpt } : null;
 }
 
 export async function getPostSharePreference(userId: number, postId: number) {
@@ -78,7 +88,7 @@ export async function createPostLink(userId: number, postId: number, externalThu
   }
   const thumbnail = publicThumbnail(post);
   if (externalThumbnail && !thumbnail) {
-    throw Object.assign(new Error("A public thumbnail is available only for Community posts with a supported image."), { status: 400 });
+    throw Object.assign(new Error("A public preview is available only for eligible Community posts."), { status: 400 });
   }
   const initialThumbnailEnabled = externalThumbnail ?? Boolean(thumbnail);
 
@@ -104,14 +114,14 @@ export async function createPostLink(userId: number, postId: number, externalThu
         );
       }
       const enabled = externalThumbnail ?? (link.external_thumbnail_enabled === 1);
-      const query = enabled && thumbnail ? `?preview=${SHARE_PREVIEW_VERSION}` : "";
-      return { url: `${SHARE_ORIGIN}/p/${link.code}${query}` };
+      if (enabled && thumbnail) warmShareThumbnail(thumbnail);
+      return { url: `${SHARE_ORIGIN}/p/${link.code}` };
     }
   }
   throw Object.assign(new Error("Could not create a post link. Please try again."), { status: 503 });
 }
 
-export async function findSharedPost(code: string, includeThumbnail = false, includeDescription = false) {
+export async function findSharedPost(code: string, includeThumbnail = false) {
   if (!SHARE_CODE.test(code)) throw unavailable();
   const [link] = await sequelize.query<{ post_id: number; external_thumbnail_enabled: number }>(
     "SELECT post_id, external_thumbnail_enabled FROM post_share_links WHERE code = :code AND revoked_at IS NULL",
@@ -121,9 +131,9 @@ export async function findSharedPost(code: string, includeThumbnail = false, inc
   const post = link && await Post.findByPk(link.post_id, {
     attributes: [
       "id", "userId", "postType", "visibility", "moderationStatus", "safetyDecision", "marketplaceStatus",
-      ...(showThumbnail ? ["mediaAttachments", "mediaType", "mediaUrl", "thumbnailUrl"] : []),
-      ...(showThumbnail && includeDescription ? ["description"] : [])
-    ]
+      ...(showThumbnail ? ["mediaAttachments", "mediaType", "mediaUrl", "thumbnailUrl", "title", "description"] : [])
+    ],
+    useMaster: includeThumbnail
   });
   if (!post) throw unavailable();
   assertShareable(post);

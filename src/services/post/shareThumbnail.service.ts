@@ -1,17 +1,52 @@
 import sharp from "sharp";
+import { createHash } from "node:crypto";
+import { getRedis, redisKey } from "../../config/redis";
+import { POST_VIDEO_MAX_BYTES } from "../../constants/postMedia.constants";
+import { extractVideoFrameJpeg } from "../../utils/videoProcessor";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 export const SHARE_IMAGE_WIDTH = 1200;
 export const SHARE_IMAGE_HEIGHT = 630;
+export const SHARE_BRAND_IMAGE = "/assets/images/app/app-logo.png";
+const BRAND_ORIGIN = "https://konguvettuvagounder.com";
+const CACHE_SECONDS = 3600;
+const CACHE_ENTRIES = 64;
+const MAX_CONCURRENT_RENDERS = 8;
+const cache = new Map<string, { image: Buffer; expiresAt: number }>();
+const pending = new Map<string, Promise<Buffer>>();
 
-export async function renderShareThumbnail(source: string): Promise<Buffer> {
-  // The caller supplies only validated, published images from the configured CDN.
+export type SharePreviewMedia =
+  | { kind: "image"; source: string }
+  | { kind: "video"; source: string; extractFrame?: boolean }
+  | { kind: "text"; excerpt: string };
+
+export function shareImageVersion(media: SharePreviewMedia): string {
+  return createHash("sha256").update("social-jpeg-1:").update(JSON.stringify(media)).digest("hex").slice(0, 20);
+}
+
+export function previewExcerpt(text: string, limit: number): string {
+  const normalized = text.replace(/[\s\p{Cc}]+/gu, " ").trim();
+  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(normalized);
+  let result = "";
+  let count = 0;
+  for (const { segment } of segments) {
+    if (count++ === limit) return result.trimEnd() + "…";
+    result += segment;
+  }
+  return result;
+}
+
+export function escapePreviewText(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+async function fetchMedia(source: string, maxBytes = MAX_BYTES, timeout = 6000): Promise<Buffer> {
   const response = await fetch(source, {
     redirect: "error",
-    signal: AbortSignal.timeout(6000)
+    signal: AbortSignal.timeout(timeout)
   });
   const body = response.body;
-  if (!response.ok || !body || Number(response.headers.get("content-length")) > MAX_BYTES) {
+  if (!response.ok || !body || Number(response.headers.get("content-length")) > maxBytes) {
     await body?.cancel();
     throw new Error("Share thumbnail unavailable");
   }
@@ -24,7 +59,7 @@ export async function renderShareThumbnail(source: string): Promise<Buffer> {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > MAX_BYTES) {
+      if (bytes > maxBytes) {
         await reader.cancel();
         throw new Error("Share thumbnail exceeds size limit");
       }
@@ -34,13 +69,68 @@ export async function renderShareThumbnail(source: string): Promise<Buffer> {
     reader.releaseLock();
   }
 
-  return sharp(Buffer.concat(chunks), { limitInputPixels: 32_000_000, failOn: "truncated" })
+  return Buffer.concat(chunks);
+}
+
+const playIcon = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <circle cx="48" cy="48" r="43" fill="#132923" fill-opacity=".78" stroke="white" stroke-opacity=".8" stroke-width="2"/>
+  <path fill="white" d="M39 29l30 19-30 19z"/>
+</svg>`);
+
+async function createImage(media: SharePreviewMedia): Promise<Buffer> {
+  const background = "#132923";
+  if (media.kind === "text") {
+    const logo = await sharp(await fetchMedia(BRAND_ORIGIN + SHARE_BRAND_IMAGE))
+      .resize(88, 88, { fit: "contain", background: "#00000000" }).png().toBuffer();
+    return sharp({ create: { width: SHARE_IMAGE_WIDTH, height: SHARE_IMAGE_HEIGHT, channels: 3, background } })
+      .composite([
+        { input: logo, top: 74, left: 100 },
+        { input: { text: {
+          text: `<span foreground="#ffffff">${escapePreviewText(previewExcerpt(media.excerpt, 140))}</span>`,
+          font: "sans 42", width: 1000, height: 330, rgba: true
+        } }, top: 210, left: 100 }
+      ])
+      .jpeg({ quality: 82 }).toBuffer();
+  }
+  const frame = media.kind === "video" && media.extractFrame
+    ? await extractVideoFrameJpeg(await fetchMedia(media.source, POST_VIDEO_MAX_BYTES, 12_000), 0, "social-preview")
+    : await fetchMedia(media.source);
+  const canvas = await sharp(frame, { limitInputPixels: 32_000_000, failOn: "truncated" })
     .rotate()
-    .resize(SHARE_IMAGE_WIDTH, SHARE_IMAGE_HEIGHT, {
-      fit: "contain",
-      background: "#132923"
-    })
-    .flatten({ background: "#132923" })
-    .jpeg({ quality: 82, progressive: false })
-    .toBuffer();
+    .resize(SHARE_IMAGE_WIDTH, SHARE_IMAGE_HEIGHT, { fit: "contain", background })
+    .flatten({ background }).toColourspace("srgb").raw().toBuffer();
+  const image = sharp(canvas, { raw: { width: SHARE_IMAGE_WIDTH, height: SHARE_IMAGE_HEIGHT, channels: 3 } });
+  if (media.kind === "video") image.composite([{ input: playIcon, gravity: "centre" }]);
+  const jpeg = await image.jpeg({ quality: 82 }).toBuffer();
+  return jpeg.length <= 300_000 ? jpeg : image.jpeg({ quality: 68 }).toBuffer();
+}
+
+async function getOrCreateImage(version: string, media: SharePreviewMedia): Promise<Buffer> {
+  const redis = getRedis();
+  const key = redisKey(["social-image", version]);
+  const stored = redis?.status === "ready" ? await redis.getBuffer(key).catch(() => null) : null;
+  const image = stored ?? await createImage(media);
+  if (!stored && redis?.status === "ready") {
+    void redis.set(key, image, "EX", CACHE_SECONDS).catch(() => {});
+  }
+  if (cache.size >= CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
+  cache.set(version, { image, expiresAt: Date.now() + CACHE_SECONDS * 1000 });
+  return image;
+}
+
+export async function renderShareThumbnail(media: SharePreviewMedia): Promise<Buffer> {
+  const version = shareImageVersion(media);
+  const stored = cache.get(version);
+  if (stored && stored.expiresAt > Date.now()) return stored.image;
+  cache.delete(version);
+  const running = pending.get(version);
+  if (running) return running;
+  if (pending.size >= MAX_CONCURRENT_RENDERS) throw new Error("Preview renderer is busy");
+  const work = getOrCreateImage(version, media).finally(() => pending.delete(version));
+  pending.set(version, work);
+  return work;
+}
+
+export function warmShareThumbnail(media: SharePreviewMedia): void {
+  void renderShareThumbnail(media).catch(() => {});
 }

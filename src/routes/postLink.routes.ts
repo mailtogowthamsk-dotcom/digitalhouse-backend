@@ -4,8 +4,11 @@ import { authMiddleware, type SessionRequest } from "../middlewares/auth.middlew
 import { asyncHandler } from "../middlewares/asyncHandler";
 import { routeApiLimiter } from "../middlewares/rateLimit.middleware";
 import { error, success } from "../utils/response";
-import { assertCanOpenSharedPost, createPostLink, findSharedPost, getPostSharePreference, SHARE_ORIGIN, SHARE_PREVIEW_VERSION } from "../services/post/shareLink.service";
-import { renderShareThumbnail, SHARE_IMAGE_HEIGHT, SHARE_IMAGE_WIDTH } from "../services/post/shareThumbnail.service";
+import { assertCanOpenSharedPost, createPostLink, findSharedPost, getPostSharePreference, SHARE_ORIGIN } from "../services/post/shareLink.service";
+import {
+  escapePreviewText, previewExcerpt, renderShareThumbnail, shareImageVersion, SHARE_IMAGE_HEIGHT, SHARE_IMAGE_WIDTH,
+  type SharePreviewMedia
+} from "../services/post/shareThumbnail.service";
 
 export const postLinkRouter = Router();
 postLinkRouter.use(routeApiLimiter(90));
@@ -60,18 +63,23 @@ const iosStoreFallbackScript = `
 `;
 const iosScriptHash = createHash("sha256").update(iosStoreFallbackScript).digest("base64");
 
-function sendSharePage(res: Response, code?: string, hasThumbnail = false, userAgent = "", previewVersion?: string, caption?: string | null) {
+function sendSharePage(res: Response, code?: string, userAgent = "", preview?: {
+  media: SharePreviewMedia;
+  title?: string | null;
+  description?: string | null;
+}) {
   const title = code ? "View post in Digital House" : "Post unavailable";
   const description = code
     ? "Open the app and sign in with an account that has access to this post."
     : "This link no longer opens a Digital House post.";
-  const previewDescription = caption?.replace(/\s+/g, " ").trim();
-  const escapedCaption = previewDescription && Array.from(previewDescription).slice(0, 160).join("")
-    .replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  const previewQuery = previewVersion ? `?preview=${previewVersion}` : "";
-  const image = code && hasThumbnail
-    ? `${SHARE_ORIGIN}/p/${code}/thumbnail.jpg?preview=${SHARE_PREVIEW_VERSION}`
+  const previewTitle = escapePreviewText(previewExcerpt(preview?.title ?? "", 100) || title);
+  const previewDescription = escapePreviewText(previewExcerpt(preview?.description ?? "", 175) || description);
+  const canonical = `${SHARE_ORIGIN}/p/${code}`;
+  const image = preview
+    ? `${canonical}/thumbnail.jpg?v=${shareImageVersion(preview.media)}`
     : `${SHARE_ORIGIN}/assets/images/og-image.jpg`;
+  const imageAlt = preview?.media.kind === "video" ? `Video preview for ${previewTitle}`
+    : preview ? previewTitle : "Vettuva Gounder Digital House";
   const isAndroid = /Android/i.test(userAgent);
   const isIOS = /iPhone|iPad|iPod/i.test(userAgent);
   const configuredAppStore = process.env.POST_LINK_IOS_APP_STORE_URL?.trim() ?? "";
@@ -92,18 +100,27 @@ function sendSharePage(res: Response, code?: string, hasThumbnail = false, userA
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="${hasThumbnail ? "noindex, follow" : "noindex, nofollow"}">
+<meta name="robots" content="${preview ? "noindex, follow" : "noindex, nofollow"}">
 <meta name="theme-color" content="#f7f8f2">
-<title>${title}</title>
+<title>${previewTitle}</title>
 ${code ? `<meta property="og:type" content="website">
-<meta property="og:title" content="${title}">
-<meta property="og:description" content="${escapedCaption || description}">
+<meta name="description" content="${previewDescription}">
+<link rel="canonical" href="${canonical}">
+<meta property="og:site_name" content="Vettuva Gounder">
+<meta property="og:title" content="${previewTitle}">
+<meta property="og:description" content="${previewDescription}">
 <meta property="og:image" content="${image}">
 <meta property="og:image:secure_url" content="${image}">
 <meta property="og:image:type" content="image/jpeg">
-${hasThumbnail ? `<meta property="og:image:width" content="${SHARE_IMAGE_WIDTH}">
-<meta property="og:image:height" content="${SHARE_IMAGE_HEIGHT}">` : ""}
-<meta property="og:url" content="${SHARE_ORIGIN}/p/${code}${previewQuery}">` : ""}
+<meta property="og:image:width" content="${preview ? SHARE_IMAGE_WIDTH : 1024}">
+<meta property="og:image:height" content="${preview ? SHARE_IMAGE_HEIGHT : 1024}">
+<meta property="og:image:alt" content="${imageAlt}">
+<meta property="og:url" content="${canonical}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${previewTitle}">
+<meta name="twitter:description" content="${previewDescription}">
+<meta name="twitter:image" content="${image}">
+<meta name="twitter:image:alt" content="${imageAlt}">` : ""}
 <style>${sharePageStyles}</style>
 </head>
 <body>
@@ -157,10 +174,10 @@ postLinkRouter.get("/preview/:code", asyncHandler(async (req, res) => {
   const code = String(req.params.code);
   res.set("Cache-Control", "no-store");
   try {
-    const version = req.query.preview;
-    const previewVersion = version === "1" || version === SHARE_PREVIEW_VERSION ? version : undefined;
-    const { post, thumbnail } = await findSharedPost(code, true, true);
-    return sendSharePage(res, code, Boolean(thumbnail), req.get("User-Agent"), previewVersion, thumbnail ? post.description : null);
+    const { post, thumbnail } = await findSharedPost(code, true);
+    return sendSharePage(res, code, req.get("User-Agent"), thumbnail
+      ? { media: thumbnail, title: post.title, description: post.description }
+      : undefined);
   } catch (cause) {
     if ((cause as { status?: number }).status !== 404) throw cause;
     return sendSharePage(res);
