@@ -1,6 +1,6 @@
 # Post share links
 
-The mobile Share menu copies `https://konguvettuvagounder.com/p/<code>`. The website serves a Digital House preview by default. The original author can use **Show post thumbnail in link preview** for a Community post with a supported CDN image or video poster. **Copy post link** applies the selected setting to the same link. Connections-only posts always use branding. Share links do not grant post access, and messaging apps may retain previously fetched previews.
+The mobile Share menu copies `https://konguvettuvagounder.com/p/<code>`. New links for Community posts with a supported CDN image or video poster have **Show post thumbnail in link preview** enabled by default. The original author can change it, and **Copy post link** saves their choice. Links with thumbnails include `?preview=1`. Connections-only posts always use branding. Share links do not grant post access, and messaging apps may retain previously fetched previews.
 
 ## Deploy
 

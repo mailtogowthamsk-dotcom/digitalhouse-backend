@@ -1,6 +1,7 @@
 import { QueryTypes, type Transaction } from "sequelize";
 import { sequelize } from "../config/db";
 import { NOTIFICATION_ACTIONS, NOTIFICATION_TYPES } from "../constants/notification.constants";
+import { lockNotificationRecipients, trimNotificationHistory } from "./NotificationRetention.service";
 import { sendPublicationPush, type PublicationPush } from "./NotificationPlatform.service";
 
 const PAGE_SIZE = 250;
@@ -42,8 +43,10 @@ export async function preparePublicationPage(): Promise<boolean> {
     ) : [];
 
     if (members.length) {
+      const ids = members.map(member => member.id);
+      await lockNotificationRecipients(ids, transaction);
       const replacements = {
-        ids: members.map(member => member.id),
+        ids,
         personId,
         type: NOTIFICATION_TYPES.PROMINENT_PERSON_PUBLISHED,
         action: NOTIFICATION_ACTIONS.OPEN_PROMINENT_PERSON,
@@ -61,6 +64,13 @@ export async function preparePublicationPage(): Promise<boolean> {
            AND COALESCE(p.community_enabled, 1) = 1`,
         { replacements, transaction }
       );
+      const recipients = await sequelize.query<{ userId: number }>(
+        "SELECT DISTINCT userId FROM notifications WHERE userId IN (:ids) AND group_key = :groupKey",
+        { replacements, type: QueryTypes.SELECT, transaction }
+      );
+      for (const { userId } of recipients) {
+        await trimNotificationHistory(userId, transaction);
+      }
       await sequelize.query(
         `INSERT INTO prominent_publication_pushes (notification_id, token_id)
          SELECT n.id, MIN(d.id) FROM notifications n

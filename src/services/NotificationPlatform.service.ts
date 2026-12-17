@@ -20,6 +20,7 @@ import {
 } from "../constants/notification.constants";
 import { sequelize } from "../config/db";
 import { toPublicUrlIfR2 } from "../utils/r2Client";
+import { lockNotificationRecipients, trimNotificationHistory } from "./NotificationRetention.service";
 import { sendExpoPush } from "./ExpoPush.service";
 import { isFcmConfigured, sendFcmPush } from "./FcmPush.service";
 import { isExpoPushToken, isFcmPushToken } from "../utils/pushToken.util";
@@ -279,6 +280,7 @@ export async function dispatchNotification(input: DispatchInput): Promise<Notifi
     const since = isMessageGroup ? null : new Date(Date.now() - GROUP_WINDOW_MS);
 
     await sequelize.transaction(async (transaction) => {
+      if (!(await lockNotificationRecipients([input.userId], transaction)).length) return;
       const where: Record<string, unknown> = {
         userId: input.userId,
         groupKey,
@@ -371,6 +373,7 @@ export async function dispatchNotification(input: DispatchInput): Promise<Notifi
         } as any,
         { transaction }
       );
+      await trimNotificationHistory(input.userId, transaction);
     });
   }
 
@@ -393,17 +396,25 @@ export async function dispatchNotification(input: DispatchInput): Promise<Notifi
       readAt: null,
       deletedAt: null
     };
-    if (input.dedupeKey) {
-      const [notification, created] = await Notification.findOrCreate({
-        where: { userId: input.userId, dedupeKey: input.dedupeKey },
-        defaults: values as any
-      });
-      if (!created) return null;
-      row = notification;
-    } else {
-      row = await Notification.create(values as any);
-    }
+    row = await sequelize.transaction(async (transaction) => {
+      if (!(await lockNotificationRecipients([input.userId], transaction)).length) return null;
+      let notification: Notification;
+      if (input.dedupeKey) {
+        const [existing, created] = await Notification.findOrCreate({
+          where: { userId: input.userId, dedupeKey: input.dedupeKey },
+          defaults: values as any,
+          transaction
+        });
+        if (!created) return null;
+        notification = existing;
+      } else {
+        notification = await Notification.create(values as any, { transaction });
+      }
+      await trimNotificationHistory(input.userId, transaction);
+      return notification;
+    });
   }
+  if (!row) return null;
 
   // Self-heal races / legacy null group_key rows: one unread Activity card per peer.
   if (isMessageGroup && row && input.actorUserId != null && resolvedGroupKey) {

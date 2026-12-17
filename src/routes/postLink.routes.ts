@@ -4,7 +4,7 @@ import { authMiddleware, type SessionRequest } from "../middlewares/auth.middlew
 import { asyncHandler } from "../middlewares/asyncHandler";
 import { routeApiLimiter } from "../middlewares/rateLimit.middleware";
 import { error, success } from "../utils/response";
-import { assertCanOpenSharedPost, createPostLink, findSharedPost, getPostSharePreference, SHARE_ORIGIN } from "../services/post/shareLink.service";
+import { assertCanOpenSharedPost, createPostLink, findSharedPost, getPostSharePreference, SHARE_ORIGIN, SHARE_PREVIEW_QUERY } from "../services/post/shareLink.service";
 import { renderShareThumbnail, SHARE_IMAGE_HEIGHT, SHARE_IMAGE_WIDTH } from "../services/post/shareThumbnail.service";
 
 export const postLinkRouter = Router();
@@ -60,7 +60,7 @@ const iosStoreFallbackScript = `
 `;
 const iosScriptHash = createHash("sha256").update(iosStoreFallbackScript).digest("base64");
 
-function sendSharePage(res: Response, code?: string, hasThumbnail = false, userAgent = "") {
+function sendSharePage(res: Response, code?: string, hasThumbnail = false, userAgent = "", usePreviewUrl = false) {
   const title = code ? "View post in Digital House" : "Post unavailable";
   const description = code
     ? "Open the app and sign in with an account that has access to this post."
@@ -99,7 +99,7 @@ ${code ? `<meta property="og:type" content="website">
 <meta property="og:image:type" content="image/jpeg">
 ${hasThumbnail ? `<meta property="og:image:width" content="${SHARE_IMAGE_WIDTH}">
 <meta property="og:image:height" content="${SHARE_IMAGE_HEIGHT}">` : ""}
-<meta property="og:url" content="${SHARE_ORIGIN}/p/${code}">` : ""}
+<meta property="og:url" content="${SHARE_ORIGIN}/p/${code}${usePreviewUrl ? `?${SHARE_PREVIEW_QUERY}` : ""}">` : ""}
 <style>${sharePageStyles}</style>
 </head>
 <body>
@@ -154,7 +154,7 @@ postLinkRouter.get("/preview/:code", asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
     const { thumbnail } = await findSharedPost(code, true);
-    return sendSharePage(res, code, Boolean(thumbnail), req.get("User-Agent"));
+    return sendSharePage(res, code, Boolean(thumbnail), req.get("User-Agent"), req.query.preview === "1");
   } catch (cause) {
     if ((cause as { status?: number }).status !== 404) throw cause;
     return sendSharePage(res);

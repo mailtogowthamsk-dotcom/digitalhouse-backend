@@ -116,7 +116,7 @@ describe("post share links", () => {
     expect(result.body).toEqual({ ok: true, url: `https://konguvettuvagounder.com/p/${code}` });
   });
 
-  it("returns the saved switch value to the author and hides the switch for restricted posts", async () => {
+  it("defaults the switch to on, honors saved settings, and hides it for restricted posts", async () => {
     const route = "/api/posts/19/share-link";
     const authorPost = {
       ...post, userId: 7, visibility: "PUBLIC", mediaType: "image",
@@ -128,6 +128,9 @@ describe("post share links", () => {
     findByPk.mockResolvedValue(authorPost);
     query.mockResolvedValueOnce([]);
     await request(app).get(route).set("Authorization", "Bearer approved")
+      .expect(200, { ok: true, eligible: true, enabled: true });
+    query.mockResolvedValueOnce([{ external_thumbnail_enabled: 0, revoked_at: null }]);
+    await request(app).get(route).set("Authorization", "Bearer approved")
       .expect(200, { ok: true, eligible: true, enabled: false });
     query.mockResolvedValueOnce([{ external_thumbnail_enabled: 1, revoked_at: null }]);
     await request(app).get(route).set("Authorization", "Bearer approved")
@@ -135,6 +138,20 @@ describe("post share links", () => {
     findByPk.mockResolvedValue({ ...authorPost, visibility: "CONNECTIONS" });
     await request(app).get(route).set("Authorization", "Bearer approved")
       .expect(200, { ok: true, eligible: false, enabled: false });
+  });
+
+  it("creates an eligible link with its thumbnail enabled on the first copy", async () => {
+    findByPk.mockResolvedValue({
+      ...post, userId: 7, visibility: "PUBLIC", mediaType: "image",
+      mediaUrl: `${process.env.R2_CDN_PUBLIC_URL}/image.jpg`
+    });
+    query.mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce([{ code, revoked_at: null, external_thumbnail_enabled: 1 }]);
+    await request(app).post("/api/posts/19/share-link").set("Authorization", "Bearer approved")
+      .expect(200, { ok: true, url: `https://konguvettuvagounder.com/p/${code}?preview=1` });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO post_share_links"), {
+      replacements: { postId: 19, code: expect.any(String), initialThumbnailEnabled: 1 }
+    });
   });
 
   it("lets only the original author enable a supported Community thumbnail", async () => {
@@ -147,9 +164,15 @@ describe("post share links", () => {
       .send({ externalThumbnail: true }).expect(403);
     findByPk.mockResolvedValueOnce({ ...imagePost, userId: 7 });
     await request(app).post("/api/posts/19/share-link").set("Authorization", "Bearer approved")
-      .send({ externalThumbnail: true }).expect(200);
+      .send({ externalThumbnail: true })
+      .expect(200, { ok: true, url: `https://konguvettuvagounder.com/p/${code}?preview=1` });
     expect(query).toHaveBeenCalledWith(expect.stringContaining("SET external_thumbnail_enabled"),
       { replacements: { postId: 19, enabled: 1 } });
+    findByPk.mockResolvedValueOnce(imagePost);
+    query.mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce([{ code, revoked_at: null, external_thumbnail_enabled: 1 }]);
+    await request(app).post("/api/posts/19/share-link").set("Authorization", "Bearer approved")
+      .expect(200, { ok: true, url: `https://konguvettuvagounder.com/p/${code}?preview=1` });
     findByPk.mockResolvedValueOnce({ ...imagePost, userId: 7 });
     await request(app).post("/api/posts/19/share-link").set("Authorization", "Bearer approved")
       .send({ externalThumbnail: false }).expect(200);
@@ -161,11 +184,12 @@ describe("post share links", () => {
     const thumbnailUrl = `${process.env.R2_CDN_PUBLIC_URL}/poster.jpg`;
     query.mockResolvedValue([{ post_id: post.id, external_thumbnail_enabled: 1 }]);
     findByPk.mockResolvedValueOnce({ ...post, visibility: "PUBLIC", mediaType: "video", thumbnailUrl });
-    const preview = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
+    const preview = await request(app).get(`/api/post-links/preview/${code}?preview=1`).expect(200);
     expect(preview.text).toContain(`property="og:image" content="https://konguvettuvagounder.com/p/${code}/thumbnail.jpg"`);
+    expect(preview.text).toContain(`property="og:url" content="https://konguvettuvagounder.com/p/${code}?preview=1"`);
     expect(preview.text).not.toContain(post.mediaUrl);
     findByPk.mockResolvedValueOnce({ ...post, mediaType: "video", thumbnailUrl });
-    const restricted = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
+    const restricted = await request(app).get(`/api/post-links/preview/${code}?preview=1`).expect(200);
     expect(restricted.text).not.toContain(thumbnailUrl);
     expect(restricted.text).toContain("/assets/images/og-image.jpg");
   });

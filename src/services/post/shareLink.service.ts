@@ -10,6 +10,8 @@ import { toClientPublicMediaUrl } from "../../utils/r2Client";
 
 export const SHARE_ORIGIN = "https://konguvettuvagounder.com";
 export const SHARE_CODE = /^[A-Za-z0-9_-]{16}$/;
+// Give image previews a fresh URL without changing the post's deep-link code.
+export const SHARE_PREVIEW_QUERY = "preview=1";
 
 function unavailable() {
   return Object.assign(new Error("This post link is unavailable."), { status: 404 });
@@ -57,7 +59,7 @@ export async function getPostSharePreference(userId: number, postId: number) {
     { type: QueryTypes.SELECT, replacements: { postId }, useMaster: true }
   );
   if (link?.revoked_at) throw unavailable();
-  return { eligible: true, enabled: link?.external_thumbnail_enabled === 1 };
+  return { eligible: true, enabled: !link || link.external_thumbnail_enabled === 1 };
 }
 
 export async function createPostLink(userId: number, postId: number, externalThumbnail?: boolean) {
@@ -74,20 +76,23 @@ export async function createPostLink(userId: number, postId: number, externalThu
   if (externalThumbnail !== undefined && post.userId !== userId) {
     throw Object.assign(new Error("Only the original author can change the public thumbnail."), { status: 403 });
   }
-  if (externalThumbnail && !publicThumbnail(post)) {
+  const thumbnail = publicThumbnail(post);
+  if (externalThumbnail && !thumbnail) {
     throw Object.assign(new Error("A public thumbnail is available only for Community posts with a supported image."), { status: 400 });
   }
+  const initialThumbnailEnabled = externalThumbnail ?? Boolean(thumbnail);
 
   // The primary key makes concurrent requests converge on one link per post.
   // A random-code collision with a different post leaves no row for this post.
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await sequelize.query(
-      `INSERT INTO post_share_links (post_id, code) VALUES (:postId, :code)
+      `INSERT INTO post_share_links (post_id, code, external_thumbnail_enabled)
+       VALUES (:postId, :code, :initialThumbnailEnabled)
        ON DUPLICATE KEY UPDATE code = post_share_links.code`,
-      { replacements: { postId: post.id, code: randomBytes(12).toString("base64url") } }
+      { replacements: { postId: post.id, code: randomBytes(12).toString("base64url"), initialThumbnailEnabled: initialThumbnailEnabled ? 1 : 0 } }
     );
-    const [link] = await sequelize.query<{ code: string; revoked_at: Date | null }>(
-      "SELECT code, revoked_at FROM post_share_links WHERE post_id = :postId",
+    const [link] = await sequelize.query<{ code: string; revoked_at: Date | null; external_thumbnail_enabled: number }>(
+      "SELECT code, revoked_at, external_thumbnail_enabled FROM post_share_links WHERE post_id = :postId",
       { type: QueryTypes.SELECT, replacements: { postId: post.id }, useMaster: true }
     );
     if (link?.revoked_at) throw unavailable();
@@ -98,7 +103,9 @@ export async function createPostLink(userId: number, postId: number, externalThu
           { replacements: { postId: post.id, enabled: externalThumbnail ? 1 : 0 } }
         );
       }
-      return { url: `${SHARE_ORIGIN}/p/${link.code}` };
+      const enabled = externalThumbnail ?? (link.external_thumbnail_enabled === 1);
+      const query = enabled && thumbnail ? `?${SHARE_PREVIEW_QUERY}` : "";
+      return { url: `${SHARE_ORIGIN}/p/${link.code}${query}` };
     }
   }
   throw Object.assign(new Error("Could not create a post link. Please try again."), { status: 503 });
@@ -108,7 +115,7 @@ export async function findSharedPost(code: string, includeThumbnail = false) {
   if (!SHARE_CODE.test(code)) throw unavailable();
   const [link] = await sequelize.query<{ post_id: number; external_thumbnail_enabled: number }>(
     "SELECT post_id, external_thumbnail_enabled FROM post_share_links WHERE code = :code AND revoked_at IS NULL",
-    { type: QueryTypes.SELECT, replacements: { code } }
+    { type: QueryTypes.SELECT, replacements: { code }, useMaster: includeThumbnail }
   );
   const showThumbnail = includeThumbnail && link?.external_thumbnail_enabled === 1;
   const post = link && await Post.findByPk(link.post_id, {
