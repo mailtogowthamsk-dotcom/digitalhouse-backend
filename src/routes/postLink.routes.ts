@@ -4,7 +4,7 @@ import { authMiddleware, type SessionRequest } from "../middlewares/auth.middlew
 import { asyncHandler } from "../middlewares/asyncHandler";
 import { routeApiLimiter } from "../middlewares/rateLimit.middleware";
 import { error, success } from "../utils/response";
-import { assertCanOpenSharedPost, createPostLink, findSharedPost, getPostSharePreference, SHARE_ORIGIN, SHARE_PREVIEW_QUERY } from "../services/post/shareLink.service";
+import { assertCanOpenSharedPost, createPostLink, findSharedPost, getPostSharePreference, SHARE_ORIGIN, SHARE_PREVIEW_VERSION } from "../services/post/shareLink.service";
 import { renderShareThumbnail, SHARE_IMAGE_HEIGHT, SHARE_IMAGE_WIDTH } from "../services/post/shareThumbnail.service";
 
 export const postLinkRouter = Router();
@@ -60,13 +60,17 @@ const iosStoreFallbackScript = `
 `;
 const iosScriptHash = createHash("sha256").update(iosStoreFallbackScript).digest("base64");
 
-function sendSharePage(res: Response, code?: string, hasThumbnail = false, userAgent = "", usePreviewUrl = false) {
+function sendSharePage(res: Response, code?: string, hasThumbnail = false, userAgent = "", previewVersion?: string, caption?: string | null) {
   const title = code ? "View post in Digital House" : "Post unavailable";
   const description = code
     ? "Open the app and sign in with an account that has access to this post."
     : "This link no longer opens a Digital House post.";
+  const previewDescription = caption?.replace(/\s+/g, " ").trim();
+  const escapedCaption = previewDescription && Array.from(previewDescription).slice(0, 160).join("")
+    .replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const previewQuery = previewVersion ? `?preview=${previewVersion}` : "";
   const image = code && hasThumbnail
-    ? `${SHARE_ORIGIN}/p/${code}/thumbnail.jpg`
+    ? `${SHARE_ORIGIN}/p/${code}/thumbnail.jpg?preview=${SHARE_PREVIEW_VERSION}`
     : `${SHARE_ORIGIN}/assets/images/og-image.jpg`;
   const isAndroid = /Android/i.test(userAgent);
   const isIOS = /iPhone|iPad|iPod/i.test(userAgent);
@@ -88,18 +92,18 @@ function sendSharePage(res: Response, code?: string, hasThumbnail = false, userA
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
+<meta name="robots" content="${hasThumbnail ? "noindex, follow" : "noindex, nofollow"}">
 <meta name="theme-color" content="#f7f8f2">
 <title>${title}</title>
 ${code ? `<meta property="og:type" content="website">
 <meta property="og:title" content="${title}">
-<meta property="og:description" content="${description}">
+<meta property="og:description" content="${escapedCaption || description}">
 <meta property="og:image" content="${image}">
 <meta property="og:image:secure_url" content="${image}">
 <meta property="og:image:type" content="image/jpeg">
 ${hasThumbnail ? `<meta property="og:image:width" content="${SHARE_IMAGE_WIDTH}">
 <meta property="og:image:height" content="${SHARE_IMAGE_HEIGHT}">` : ""}
-<meta property="og:url" content="${SHARE_ORIGIN}/p/${code}${usePreviewUrl ? `?${SHARE_PREVIEW_QUERY}` : ""}">` : ""}
+<meta property="og:url" content="${SHARE_ORIGIN}/p/${code}${previewQuery}">` : ""}
 <style>${sharePageStyles}</style>
 </head>
 <body>
@@ -153,8 +157,10 @@ postLinkRouter.get("/preview/:code", asyncHandler(async (req, res) => {
   const code = String(req.params.code);
   res.set("Cache-Control", "no-store");
   try {
-    const { thumbnail } = await findSharedPost(code, true);
-    return sendSharePage(res, code, Boolean(thumbnail), req.get("User-Agent"), req.query.preview === "1");
+    const version = req.query.preview;
+    const previewVersion = version === "1" || version === SHARE_PREVIEW_VERSION ? version : undefined;
+    const { post, thumbnail } = await findSharedPost(code, true, true);
+    return sendSharePage(res, code, Boolean(thumbnail), req.get("User-Agent"), previewVersion, thumbnail ? post.description : null);
   } catch (cause) {
     if ((cause as { status?: number }).status !== 404) throw cause;
     return sendSharePage(res);

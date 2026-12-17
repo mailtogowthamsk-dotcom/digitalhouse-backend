@@ -41,6 +41,6 @@ export async function renderShareThumbnail(source: string): Promise<Buffer> {
       background: "#132923"
     })
     .flatten({ background: "#132923" })
-    .jpeg({ quality: 82, mozjpeg: true })
+    .jpeg({ quality: 82, progressive: false })
     .toBuffer();
 }

@@ -11,7 +11,7 @@ import { toClientPublicMediaUrl } from "../../utils/r2Client";
 export const SHARE_ORIGIN = "https://konguvettuvagounder.com";
 export const SHARE_CODE = /^[A-Za-z0-9_-]{16}$/;
 // Give image previews a fresh URL without changing the post's deep-link code.
-export const SHARE_PREVIEW_QUERY = "preview=1";
+export const SHARE_PREVIEW_VERSION = "2";
 
 function unavailable() {
   return Object.assign(new Error("This post link is unavailable."), { status: 404 });
@@ -104,14 +104,14 @@ export async function createPostLink(userId: number, postId: number, externalThu
         );
       }
       const enabled = externalThumbnail ?? (link.external_thumbnail_enabled === 1);
-      const query = enabled && thumbnail ? `?${SHARE_PREVIEW_QUERY}` : "";
+      const query = enabled && thumbnail ? `?preview=${SHARE_PREVIEW_VERSION}` : "";
       return { url: `${SHARE_ORIGIN}/p/${link.code}${query}` };
     }
   }
   throw Object.assign(new Error("Could not create a post link. Please try again."), { status: 503 });
 }
 
-export async function findSharedPost(code: string, includeThumbnail = false) {
+export async function findSharedPost(code: string, includeThumbnail = false, includeDescription = false) {
   if (!SHARE_CODE.test(code)) throw unavailable();
   const [link] = await sequelize.query<{ post_id: number; external_thumbnail_enabled: number }>(
     "SELECT post_id, external_thumbnail_enabled FROM post_share_links WHERE code = :code AND revoked_at IS NULL",
@@ -121,7 +121,8 @@ export async function findSharedPost(code: string, includeThumbnail = false) {
   const post = link && await Post.findByPk(link.post_id, {
     attributes: [
       "id", "userId", "postType", "visibility", "moderationStatus", "safetyDecision", "marketplaceStatus",
-      ...(showThumbnail ? ["mediaAttachments", "mediaType", "mediaUrl", "thumbnailUrl"] : [])
+      ...(showThumbnail ? ["mediaAttachments", "mediaType", "mediaUrl", "thumbnailUrl"] : []),
+      ...(showThumbnail && includeDescription ? ["description"] : [])
     ]
   });
   if (!post) throw unavailable();
