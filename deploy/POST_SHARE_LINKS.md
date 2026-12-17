@@ -1,6 +1,8 @@
 # Post share links
 
-The mobile Share menu copies `https://konguvettuvagounder.com/p/<code>`. New links for Community posts with a supported CDN image or video poster have **Show post thumbnail in link preview** enabled by default. The original author can change it, and **Copy post link** saves their choice. Links with thumbnails include `?preview=2` and a caption excerpt when the post has a caption. Connections-only posts always use branding. Share links do not grant post access, and messaging apps may retain previously fetched previews.
+The mobile Share menu copies `https://konguvettuvagounder.com/p/<code>`. New eligible Community links default to **Show post thumbnail in link preview**. The original author can change it, and **Copy post link** saves their choice. Earlier links with `?preview=1` or `?preview=2` still open the same post. The first response includes the canonical URL and server-rendered Open Graph and Twitter Card tags. Connections-only posts use branding. Share links do not grant post access, and messaging apps may retain previously fetched previews.
+
+The image route checks current visibility, author preference and moderation state before serving bytes. It uses the first supported attachment, adds a play icon to video posters and uses an excerpt with the official logo for text posts. A public MP4 without a stored poster uses the existing FFmpeg frame extractor. Copying a link starts image preparation asynchronously. The image route can also prepare the asset on a cold cache. Rendering is bounded and deduplicated within each process. Configure `REDIS_URL` to share cached images across API processes.
 
 ## Deploy
 
@@ -31,8 +33,15 @@ The mobile Share menu copies `https://konguvettuvagounder.com/p/<code>`. New lin
 
 4. Build and distribute the mobile app with the new Android intent filter and iOS associated-domains entitlement. These settings require a native build. Expo Go cannot verify the installed app's domain association.
 
+For an API that already serves post links, build and reload the backend using the normal deployment command, for example `npm run pm2:deploy` from the production backend directory. This preview update adds no migrations and takes effect in the existing mobile app. The updated switch description ships with the next mobile build.
+
+- Install FFmpeg on the API host if it needs to produce frames from older MP4s that lack posters. Install a Tamil font available to fontconfig, such as Noto Sans Tamil, for Tamil text inside generated images.
+- Optional durable R2 caching uses `POST_LINK_PRIVATE_R2_CACHE=true` and the current R2 credentials. Enable it after confirming anonymous requests to `/digital-house/private/social-previews/*` are blocked on every bucket hostname, including any `r2.dev` hostname. Configure an R2 lifecycle rule for this prefix to expire unused versions. Public preview images go through the visibility-checked website route.
+- Keep Cloudflare and the reverse proxy from caching `/p/*` at the edge. If the actual scraper receives a challenge, inspect Cloudflare Security Events for the request and scope any verified preview-bot exception to the public post paths. Preserve protections on other paths and the application visibility checks.
+
 ## Smoke test
 
-- Copy the same post from two approved accounts with access. Verify both receive the same short link. Open it in a browser and inspect the returned HTML for generic Open Graph metadata and the short canonical URL.
+- Copy the same post from two approved accounts with access. Verify both receive the same short link. Fetch the initial HTML with a browser user agent and the WhatsApp, Facebook and Telegram crawler user agents. Inspect the post title, excerpt, canonical URL, image dimensions and card tags. Fetch the declared image and confirm a JPEG response. Repeat with an image, video and text-only post.
+- Use Meta Sharing Debugger to inspect the deployed canonical URL, then paste a newly copied link into WhatsApp on available clients. Verify the published card visually. Crawler-style HTTP checks verify the response from your network but cannot confirm what the platform received or cached.
 - Paste the link into WhatsApp and inspect the preview. Tap it on the signed preview APK and the Play build, with the app foregrounded, closed, and signed out. After sign-in, the link should resolve to the post. Test **Open in Digital House** with and without the app in Android Chrome. If a browser does not handle Android intents, **Get the app** links directly to Google Play. On iOS, test the configured store link and the app handoff in Safari.
 - Check an account in the wrong community, a disconnected viewer of a connections-only post, and a blocked viewer. Test hidden/deleted posts and a revoked link. None should resolve to protected post content. A previously cached WhatsApp card may remain visible.

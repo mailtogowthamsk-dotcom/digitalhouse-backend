@@ -1,8 +1,10 @@
+/// <reference lib="es2022.intl" />
 import sharp from "sharp";
 import { createHash } from "node:crypto";
 import { getRedis, redisKey } from "../../config/redis";
 import { POST_VIDEO_MAX_BYTES } from "../../constants/postMedia.constants";
 import { extractVideoFrameJpeg } from "../../utils/videoProcessor";
+import { getR2ObjectBuffer, putR2ObjectBuffer } from "../../utils/r2Client";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 export const SHARE_IMAGE_WIDTH = 1200;
@@ -14,6 +16,7 @@ const CACHE_ENTRIES = 64;
 const MAX_CONCURRENT_RENDERS = 8;
 const cache = new Map<string, { image: Buffer; expiresAt: number }>();
 const pending = new Map<string, Promise<Buffer>>();
+let frameExtractions = 0;
 
 export type SharePreviewMedia =
   | { kind: "image"; source: string }
@@ -77,6 +80,16 @@ const playIcon = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="96"
   <path fill="white" d="M39 29l30 19-30 19z"/>
 </svg>`);
 
+async function extractSocialFrame(source: string): Promise<Buffer> {
+  if (frameExtractions >= 2) throw new Error("Video preview renderer is busy");
+  frameExtractions += 1;
+  try {
+    return await extractVideoFrameJpeg(await fetchMedia(source, POST_VIDEO_MAX_BYTES, 12_000), 0, "social-preview");
+  } finally {
+    frameExtractions -= 1;
+  }
+}
+
 async function createImage(media: SharePreviewMedia): Promise<Buffer> {
   const background = "#132923";
   if (media.kind === "text") {
@@ -93,7 +106,7 @@ async function createImage(media: SharePreviewMedia): Promise<Buffer> {
       .jpeg({ quality: 82 }).toBuffer();
   }
   const frame = media.kind === "video" && media.extractFrame
-    ? await extractVideoFrameJpeg(await fetchMedia(media.source, POST_VIDEO_MAX_BYTES, 12_000), 0, "social-preview")
+    ? await extractSocialFrame(media.source)
     : await fetchMedia(media.source);
   const canvas = await sharp(frame, { limitInputPixels: 32_000_000, failOn: "truncated" })
     .rotate()
@@ -108,10 +121,17 @@ async function createImage(media: SharePreviewMedia): Promise<Buffer> {
 async function getOrCreateImage(version: string, media: SharePreviewMedia): Promise<Buffer> {
   const redis = getRedis();
   const key = redisKey(["social-image", version]);
-  const stored = redis?.status === "ready" ? await redis.getBuffer(key).catch(() => null) : null;
+  const r2Key = process.env.POST_LINK_PRIVATE_R2_CACHE === "true"
+    ? `digital-house/private/social-previews/${version}.jpg`
+    : null;
+  const shared = redis?.status === "ready" ? await redis.getBuffer(key).catch(() => null) : null;
+  const stored = shared ?? (r2Key ? await getR2ObjectBuffer(r2Key, 600_000).catch(() => null) : null);
   const image = stored ?? await createImage(media);
-  if (!stored && redis?.status === "ready") {
+  if (!shared && redis?.status === "ready") {
     void redis.set(key, image, "EX", CACHE_SECONDS).catch(() => {});
+  }
+  if (!stored && r2Key) {
+    void putR2ObjectBuffer(r2Key, image, "image/jpeg", { cacheControl: "private, no-store" }).catch(() => {});
   }
   if (cache.size >= CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
   cache.set(version, { image, expiresAt: Date.now() + CACHE_SECONDS * 1000 });

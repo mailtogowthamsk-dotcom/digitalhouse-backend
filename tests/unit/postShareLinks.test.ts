@@ -230,6 +230,60 @@ describe("post share links", () => {
     }
   });
 
+  it("uses the first eligible attachment and caches its social image without bypassing visibility", async () => {
+    const cdn = process.env.R2_CDN_PUBLIC_URL;
+    const mixed = {
+      ...post, visibility: "PUBLIC", title: "Mixed media",
+      mediaAttachments: [
+        { mediaType: "image", url: "https://untrusted.example/photo.jpg" },
+        { mediaType: "video", thumbnailUrl: `${cdn}/mixed-poster.webp` },
+        { mediaType: "image", url: `${cdn}/second-image.jpg` }
+      ]
+    };
+    query.mockResolvedValue([{ post_id: post.id, external_thumbnail_enabled: 1 }]);
+    findByPk.mockResolvedValue(mixed);
+    const pixels = await sharp({ create: { width: 120, height: 120, channels: 3, background: "#175540" } })
+      .webp().toBuffer();
+    const fetchMedia = vi.fn().mockResolvedValue(new Response(new Uint8Array(pixels)));
+    vi.stubGlobal("fetch", fetchMedia);
+    try {
+      const route = `/api/post-links/preview/${code}/thumbnail.jpg`;
+      const [first, second] = await Promise.all([request(app).get(route).expect(200), request(app).get(route).expect(200)]);
+      expect(first.body).toEqual(second.body);
+      expect(fetchMedia).toHaveBeenCalledExactlyOnceWith(`${cdn}/mixed-poster.webp`, expect.any(Object));
+      const center = await sharp(first.body).extract({ left: 598, top: 314, width: 1, height: 1 }).raw().toBuffer();
+      expect(center[0]).toBeGreaterThan(220);
+      findByPk.mockResolvedValue({ ...mixed, visibility: "CONNECTIONS" });
+      await request(app).get(route).expect(404);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders a text-only branded JPEG and escapes the metadata", async () => {
+    query.mockResolvedValue([{ post_id: post.id, external_thumbnail_enabled: 1 }]);
+    findByPk.mockResolvedValue({
+      ...post, visibility: "PUBLIC", mediaType: "none", mediaUrl: null,
+      title: 'தமிழ் <Post>', description: 'வணக்கம் & hello'
+    });
+    const logo = await sharp({ create: { width: 50, height: 50, channels: 3, background: "#175540" } })
+      .png().toBuffer();
+    const fetchMedia = vi.fn().mockResolvedValue(new Response(new Uint8Array(logo)));
+    vi.stubGlobal("fetch", fetchMedia);
+    try {
+      const page = await request(app).get(`/api/post-links/preview/${code}`).expect(200);
+      expect(page.text).toContain("<title>தமிழ் &lt;Post&gt;</title>");
+      expect(page.text).toContain('name="description" content="வணக்கம் &amp; hello"');
+      const image = await request(app).get(`/api/post-links/preview/${code}/thumbnail.jpg`).expect(200);
+      expect(await sharp(image.body).metadata()).toMatchObject({ format: "jpeg", width: 1200, height: 630 });
+      expect(fetchMedia).toHaveBeenCalledExactlyOnceWith(
+        "https://konguvettuvagounder.com/assets/images/app/app-logo.png", expect.any(Object)
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("resolves an approved viewer's link and requires authentication", async () => {
     await request(app).get(`/api/post-links/${code}`).expect(401);
     await request(app).get(`/api/post-links/${code}`)
